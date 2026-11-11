@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Archer MRSI: Time on Target</title>
+  <meta name="description" content="Interactive projectile-motion demo of how the Swedish Archer howitzer lands several shells on one target at the same instant.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <p class="kicker">Artillery System Archer · 155 mm</p>
+      <h1>One gun. Five shells. One impact.</h1>
+      <p class="lead">The Archer fires several shells on different arcs, so the slow high lobs and the fast flat shots all arrive at the same second. This is the physics behind it, simulated live.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="card stage" aria-label="Simulation">
+      <div class="canvas-wrap">
+        <canvas id="stage" aria-label="Side view of five shell trajectories from the howitzer on the left converging on a target on the right"></canvas>
+        <div class="hud" aria-hidden="true">
+          <div><span class="hud-k">Clock</span> <b id="hudT">T+ 0.0 s</b></div>
+          <div><span class="hud-k">In the air</span> <b id="hudAir">0</b></div>
+          <div><span class="hud-k">Impacts</span> <b id="hudHit">0 / 0</b></div>
+        </div>
+        <div class="banner" id="banner" hidden role="status">
+          <b id="bannerTitle"></b>
+          <span id="bannerSub"></span>
+        </div>
+        <p class="hint">Click anywhere to move the target. Gun and target are not drawn to scale.</p>
+      </div>
+
+      <div class="bar">
+        <button id="play" class="btn primary" type="button">Pause</button>
+        <button id="restart" class="btn" type="button">Restart</button>
+        <label class="inline">Speed
+          <select id="speed">
+            <option value="1">1×</option>
+            <option value="2">2×</option>
+            <option value="5" selected>5×</option>
+            <option value="10">10×</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="slowmo" checked> Slow down at impact</label>
+      </div>
+
+      <div class="controls">
+        <div class="ctl">
+          <span class="ctl-l">Firing mode</span>
+          <div class="seg" role="radiogroup" aria-label="Firing mode">
+            <label><input type="radio" name="mode" value="mrsi" checked><span>MRSI</span></label>
+            <label><input type="radio" name="mode" value="normal"><span>Normal fire</span></label>
+          </div>
+        </div>
+        <label class="ctl">
+          <span class="ctl-l">Target distance <output id="rangeVal">15.0 km</output></span>
+          <input id="range" type="range" min="8" max="30" step="0.5" value="15">
+        </label>
+        <label class="ctl">
+          <span class="ctl-l">Shells <output id="countVal">5</output></span>
+          <input id="count" type="range" min="3" max="6" step="1" value="5">
+        </label>
+        <label class="ctl">
+          <span class="ctl-l">Time between shots <output id="intervalVal">4.0 s</output></span>
+          <input id="interval" type="range" min="1" max="8" step="0.5" value="4">
+        </label>
+        <div class="ctl checks">
+          <label class="check"><input type="checkbox" id="drag" checked> Air drag</label>
+          <label class="check"><input type="checkbox" id="paths" checked> Show planned paths</label>
+          <label class="check"><input type="checkbox" id="error"> Real-world error</label>
+          <button id="reroll" class="btn small" type="button" disabled>Re-roll error</button>
+        </div>
+      </div>
+      <p class="note" id="note"></p>
+    </section>
+
+    <div class="two">
+      <section class="card">
+        <h2>Firing timeline</h2>
+        <p class="sub">Each bar runs from the moment a shell leaves the barrel to the moment it lands. All the right-hand ends line up.</p>
+        <canvas id="timeline" class="timeline" aria-label="Timeline of each shell's flight"></canvas>
+      </section>
+      <section class="card">
+        <h2>The numbers</h2>
+        <p class="sub" id="sumLine"></p>
+        <div class="tablewrap">
+          <table id="tbl">
+            <thead>
+              <tr><th>Shell</th><th>Fired</th><th>Elevation</th><th>Muzzle</th><th>Flight</th><th>Apogee</th><th>Impact</th><th class="errcol">Off target</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li>
+          <h3>A high arc takes longer</h3>
+          <p>To reach the same spot, a steep lob climbs many kilometres up and hangs in the air for a long time. A flatter shot is quicker. Same target, different travel time.</p>
+        </li>
+        <li>
+          <h3>Fire the slowest one first</h3>
+          <p>The gun launches the highest lob, then lowers the barrel a little for each following shell. Every shot is timed so it catches up with the one before.</p>
+        </li>
+        <li>
+          <h3>Two numbers per shell</h3>
+          <p>Fire control solves elevation <em>and</em> propellant charge for each round: one fixes where it lands, the other fixes when. Drag, air density and temperature all feed in.</p>
+        </li>
+        <li>
+          <h3>Speed is automatic</h3>
+          <p>The Archer loads, slews and fires without a crew handling the shells, which is what lets it re-aim in a couple of seconds and keep the arrival times tight.</p>
+        </li>
+      </ol>
+      <p class="why"><b>Why not 20 shells?</b> The spread of flight times a gun can offer is limited, and it shrinks as range grows. Push the target out toward 30 km and watch how few shells can still arrive together.</p>
+    </section>
+
+    <section class="card">
+      <h2>Archer at a glance</h2>
+      <dl class="facts">
+        <div><dt>Gun</dt><dd>155 mm, 52-calibre barrel</dd></div>
+        <div><dt>Carrier</dt><dd>Volvo 6×6 articulated truck</dd></div>
+        <div><dt>Loading</dt><dd>Automated, about 20 rounds ready</dd></div>
+        <div><dt>Rate of fire</dt><dd>Roughly 6–8 rounds a minute</dd></div>
+        <div><dt>Range</dt><dd>About 30 km standard, 50+ km guided</dd></div>
+        <div><dt>Tactic</dt><dd>Shoot and scoot: fire, then move</dd></div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Simplified model: flat ground, no wind, no Earth rotation, a point-mass 43.5 kg shell, and a fresh propellant charge picked for every round. Figures for the Archer are approximate public numbers, not firing-table data. For learning, not for aiming anything.</p>
+  </footer>
+
+  <script src="physics.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
