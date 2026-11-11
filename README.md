@@ -6,6 +6,10 @@ An interactive website that shows how the Swedish Archer 155 mm howitzer lands s
 
 Open `index.html` in a browser. There is no build step and no install.
 
+## Deploy on Vercel
+
+The site is static files with no build step. Import this repository in Vercel and deploy with the default settings. `vercel.json` tells Vercel there is no framework, build or install command, and sets basic headers.
+
 ## What is in here
 
 | File | Purpose |
