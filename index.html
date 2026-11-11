@@ -3,47 +3,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Archer MRSI: Time on Target</title>
-  <meta name="description" content="Interactive projectile-motion demo of how the Swedish Archer howitzer lands several shells on one target at the same instant.">
+  <title>Archer MRSI Fire Mission Simulator</title>
+  <meta name="description" content="A 3-D physics simulation of how the Archer 155 mm howitzer lands up to six shells on one target at the same moment, built on BAE Systems' published data.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
     <div class="wrap">
-      <p class="kicker">Artillery System Archer · 155 mm</p>
-      <h1>One gun. Five shells. One impact.</h1>
-      <p class="lead">The Archer fires several shells on different arcs, so the slow high lobs and the fast flat shots all arrive at the same second. This is the physics behind it, simulated live.</p>
+      <p class="kicker">Artillery System Archer · 155 mm L/52</p>
+      <h1>One gun. Six shells. One impact.</h1>
+      <p class="lead">A physics simulation of how the Archer lands up to six shells on one target at the same moment. It is built on BAE Systems' published data, every number is calculated live, and every assumption is listed at the bottom.</p>
     </div>
   </header>
 
   <main class="wrap">
     <section class="card stage" aria-label="Simulation">
-      <div class="canvas-wrap">
-        <canvas id="stage" aria-label="Side view of five shell trajectories from the howitzer on the left converging on a target on the right"></canvas>
-        <div class="hud" aria-hidden="true">
-          <div><span class="hud-k">Clock</span> <b id="hudT">T+ 0.0 s</b></div>
-          <div><span class="hud-k">In the air</span> <b id="hudAir">0</b></div>
-          <div><span class="hud-k">Impacts</span> <b id="hudHit">0 / 0</b></div>
+      <div class="viewport" id="viewport">
+        <canvas id="view" aria-label="3-D view of the Archer firing, the shells in flight and the target"></canvas>
+
+        <div class="hud" aria-live="off">
+          <div class="hud-clock" id="hudClock">T− 6.0 s</div>
+          <div class="hud-line" id="hudLine"></div>
+          <div class="hud-sub" id="hudSub"></div>
+          <div class="loadbar" id="loadbar"><i id="hudLoad"></i></div>
         </div>
-        <div class="banner" id="banner" hidden role="status">
-          <b id="bannerTitle"></b>
-          <span id="bannerSub"></span>
+
+        <div class="views" role="group" aria-label="Camera">
+          <button type="button" data-view="auto" class="on">Auto</button>
+          <button type="button" data-view="gun">Gun</button>
+          <button type="button" data-view="shell">Shell</button>
+          <button type="button" data-view="arc">Arc</button>
+          <button type="button" data-view="target">Target</button>
         </div>
-        <p class="hint">Click anywhere to move the target. Gun and target are not drawn to scale.</p>
+
+        <div class="telemetry" id="telemetry"></div>
+        <div class="vp-foot"><span id="hudSpeed"></span><span class="hint">Drag to look around · scroll to zoom</span></div>
+
+        <div class="banner" id="banner" hidden role="status"><b id="bannerTitle"></b><span id="bannerSub"></span></div>
+
+        <div class="start" id="start">
+          <button id="startBtn" class="btn primary big" type="button">Start fire mission</button>
+          <p>Turns sound on. All sound is generated in your browser.</p>
+        </div>
+        <div class="no3d" id="no3d" hidden>The 3-D view needs an internet connection to load its graphics library. The charts and tables below still work.</div>
       </div>
 
       <div class="bar">
-        <button id="play" class="btn primary" type="button">Pause</button>
+        <button id="play" class="btn primary" type="button">Play</button>
         <button id="restart" class="btn" type="button">Restart</button>
         <label class="inline">Speed
           <select id="speed">
-            <option value="1">1×</option>
+            <option value="smart" selected>Smart (skips the waiting)</option>
+            <option value="1">1× real time</option>
             <option value="2">2×</option>
-            <option value="5" selected>5×</option>
+            <option value="5">5×</option>
             <option value="10">10×</option>
           </select>
         </label>
-        <label class="check"><input type="checkbox" id="slowmo" checked> Slow down at impact</label>
+        <button id="sound" class="btn" type="button" aria-pressed="false">Sound: off</button>
+        <label class="check"><input type="checkbox" id="paths" checked> Show planned arcs</label>
       </div>
 
       <div class="controls">
@@ -56,40 +74,93 @@
         </div>
         <label class="ctl">
           <span class="ctl-l">Target distance <output id="rangeVal">15.0 km</output></span>
-          <input id="range" type="range" min="8" max="30" step="0.5" value="15">
+          <input id="range" type="range" min="5" max="30" step="0.25" value="15">
         </label>
         <label class="ctl">
-          <span class="ctl-l">Shells <output id="countVal">5</output></span>
-          <input id="count" type="range" min="3" max="6" step="1" value="5">
+          <span class="ctl-l">Rounds <output id="roundsVal">6</output></span>
+          <input id="rounds" type="range" min="1" max="6" step="1" value="6">
         </label>
         <label class="ctl">
-          <span class="ctl-l">Time between shots <output id="intervalVal">4.0 s</output></span>
-          <input id="interval" type="range" min="1" max="8" step="0.5" value="4">
+          <span class="ctl-l">Loader cycle (time per shot)</span>
+          <select id="cycle">
+            <option value="6.7">6.7 s · 9 a minute (website)</option>
+            <option value="7.5" selected>7.5 s · 8 a minute (brochure)</option>
+            <option value="8.6">8.6 s · 21 in 3 min</option>
+            <option value="10">10 s · 3 in 20 s</option>
+          </select>
         </label>
-        <div class="ctl checks">
-          <label class="check"><input type="checkbox" id="drag" checked> Air drag</label>
-          <label class="check"><input type="checkbox" id="paths" checked> Show planned paths</label>
-          <label class="check"><input type="checkbox" id="error"> Real-world error</label>
-          <button id="reroll" class="btn small" type="button" disabled>Re-roll error</button>
+        <div class="ctl checks-ctl">
+          <label class="check"><input type="checkbox" id="scatter"> Real-world scatter</label>
+          <button id="reroll" class="btn small" type="button" disabled>Re-roll scatter</button>
         </div>
       </div>
+
+      <details class="env">
+        <summary>Environment: wind, bearing and Earth's rotation</summary>
+        <div class="controls">
+          <label class="ctl">
+            <span class="ctl-l">Firing bearing <output id="bearingVal">45°</output></span>
+            <input id="bearing" type="range" min="0" max="359" step="1" value="45">
+          </label>
+          <label class="ctl">
+            <span class="ctl-l">Latitude <output id="latVal">66° N</output></span>
+            <input id="lat" type="range" min="-80" max="80" step="1" value="66">
+          </label>
+          <label class="ctl">
+            <span class="ctl-l">Wind speed <output id="windVal">4 m/s</output></span>
+            <input id="wind" type="range" min="0" max="20" step="1" value="4">
+          </label>
+          <label class="ctl">
+            <span class="ctl-l">Wind from <output id="windFromVal">270°</output></span>
+            <input id="windFrom" type="range" min="0" max="359" step="1" value="270">
+          </label>
+          <div class="ctl checks-ctl">
+            <label class="check"><input type="checkbox" id="coriolis" checked> Earth's rotation (Coriolis)</label>
+          </div>
+        </div>
+      </details>
       <p class="note" id="note"></p>
     </section>
 
     <div class="two">
       <section class="card">
-        <h2>Firing timeline</h2>
-        <p class="sub">Each bar runs from the moment a shell leaves the barrel to the moment it lands. All the right-hand ends line up.</p>
-        <canvas id="timeline" class="timeline" aria-label="Timeline of each shell's flight"></canvas>
+        <h2>Trajectory profile</h2>
+        <p class="sub">Side view at true scale: height and distance use the same scale, so the arcs have their real shape.</p>
+        <canvas id="profile" class="chart" aria-label="Side profile of each shell's trajectory"></canvas>
       </section>
       <section class="card">
-        <h2>The numbers</h2>
-        <p class="sub" id="sumLine"></p>
+        <h2>Firing timeline</h2>
+        <p class="sub">Each bar runs from the moment a shell leaves the barrel to the moment it lands. The right-hand ends line up.</p>
+        <canvas id="timeline" class="chart" aria-label="Timeline of each shell's flight"></canvas>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Fire mission</h2>
+      <p class="sub" id="sumLine"></p>
+      <div class="tablewrap">
+        <table id="tbl">
+          <thead>
+            <tr><th>Round</th><th>Fired at</th><th>Wait</th><th>Charge</th><th>Muzzle speed</th><th>Elevation</th><th>Aim-off</th><th>Flight</th><th>Peak height</th><th>Impact speed</th><th>Impact angle</th><th class="errcol">Miss</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="fine">Charge is shown in propellant modules. Aim-off is the sideways correction for wind and the Earth's rotation, in mils (6400 mils = 360°).</p>
+    </section>
+
+    <div class="two">
+      <section class="card">
+        <h2>Can the gun really do this?</h2>
+        <p class="sub">Each firing plan is checked against the Archer's official limits.</p>
+        <ul class="checks" id="checks"></ul>
+      </section>
+      <section class="card">
+        <h2>Damage at the target</h2>
+        <p class="sub">The target is a towed-gun battery. Blast pressure and expected fragment hits are calculated for each object as the shells land.</p>
         <div class="tablewrap">
-          <table id="tbl">
-            <thead>
-              <tr><th>Shell</th><th>Fired</th><th>Elevation</th><th>Muzzle</th><th>Flight</th><th>Apogee</th><th>Impact</th><th class="errcol">Off target</th></tr>
-            </thead>
+          <table id="bda">
+            <thead><tr><th>Object</th><th>Nearest burst</th><th>Peak blast</th><th>Fragment hits</th><th>Result</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -97,46 +168,100 @@
     </div>
 
     <section class="card">
-      <h2>How it works</h2>
-      <ol class="steps">
-        <li>
-          <h3>A high arc takes longer</h3>
-          <p>To reach the same spot, a steep lob climbs many kilometres up and hangs in the air for a long time. A flatter shot is quicker. Same target, different travel time.</p>
-        </li>
-        <li>
-          <h3>Fire the slowest one first</h3>
-          <p>The gun launches the highest lob, then lowers the barrel a little for each following shell. Every shot is timed so it catches up with the one before.</p>
-        </li>
-        <li>
-          <h3>Two numbers per shell</h3>
-          <p>Fire control solves elevation <em>and</em> propellant charge for each round: one fixes where it lands, the other fixes when. Drag, air density and temperature all feed in.</p>
-        </li>
-        <li>
-          <h3>Speed is automatic</h3>
-          <p>The Archer loads, slews and fires without a crew handling the shells, which is what lets it re-aim in a couple of seconds and keep the arrival times tight.</p>
-        </li>
-      </ol>
-      <p class="why"><b>Why not 20 shells?</b> The spread of flight times a gun can offer is limited, and it shrinks as range grows. Push the target out toward 30 km and watch how few shells can still arrive together.</p>
+      <h2>How long does the Archer take between shots?</h2>
+      <p class="sub">BAE Systems does not publish one loading time per shot. These are its official rate-of-fire figures and the time per shot each one implies.</p>
+      <div class="tablewrap">
+        <table class="plain">
+          <thead><tr><th>Official figure</th><th>Where</th><th>Time per shot</th></tr></thead>
+          <tbody>
+            <tr><td>Up to 9 rounds a minute</td><td>BAE product page</td><td>6.7 s</td></tr>
+            <tr><td>Up to 8 rounds a minute</td><td>BAE brochures (2023)</td><td>7.5 s</td></tr>
+            <tr><td>Burst: 3 rounds in 20 s</td><td>BAE brochures (2023)</td><td>6.7 to 10 s</td></tr>
+            <tr><td>Intensive: 21 rounds in 3 min (the whole magazine)</td><td>BAE brochures (2023)</td><td>8.6 s</td></tr>
+            <tr><td>Continuous: 54 rounds in 35 min</td><td>BAE brochures (2023)</td><td>39 s average</td></tr>
+            <tr><td>Refill the 21-round magazine from the resupply vehicle</td><td>BAE brochures (2023)</td><td>5 min in total</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fine">The burst figure gives 10 s if the clock starts at the first shot and 6.7 s if it includes loading the first round. The continuous figure includes magazine refills. The simulation's loader-cycle setting uses these values, and a shell is never fired sooner than one cycle after the last.</p>
+    </section>
+
+    <div class="two">
+      <section class="card">
+        <h2>Propellant charges</h2>
+        <p class="sub">The Archer carries 108 full and 18 half charge modules. Muzzle speed and peak pressure for each charge come from an interior-ballistics model fitted to the top charge. Green tags are the low or high arcs used in this mission.</p>
+        <div class="tablewrap">
+          <table id="zones">
+            <thead><tr><th>Charge</th><th>Propellant</th><th>Speed</th><th>Pressure</th><th>Max range</th><th>Reaches target</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Shell and explosion</h2>
+        <p class="sub">The shell is BAE's L15 high-explosive round, in British Army service on 52-calibre guns.</p>
+        <dl class="facts" id="fxList"></dl>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>How it is calculated</h2>
+      <div class="cols">
+        <div>
+          <h3>The models</h3>
+          <ul>
+            <li><b>Inside the barrel.</b> A lumped-parameter interior-ballistics model burns the charge and accelerates the shell down 6.95 m of barrel in 0.01 ms steps.</li>
+            <li><b>In flight.</b> A 3-D point-mass trajectory, integrated with fourth-order Runge-Kutta at 0.1 s steps: standard atmosphere, G7 drag curve, gravity that weakens with height over a round Earth, the Earth's rotation, and wind.</li>
+            <li><b>Fire control.</b> For every charge, the solver finds the low and the high barrel angle that hit the target, then keeps the largest set whose flight times are at least one loader cycle apart.</li>
+            <li><b>At the target.</b> Blast pressure from the Kinney-Graham equation for a surface burst, fragment speed from the Gurney equation, shock-front speed from the Rankine-Hugoniot relation.</li>
+            <li><b>Sound.</b> Every bang reaches the camera after distance ÷ 340 m/s, and gets quieter and duller with distance.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Assumed, not official</h3>
+          <ul>
+            <li>Top-charge muzzle speed 945 m/s and peak pressure 360 MPa, the usual figures for a 52-calibre NATO gun.</li>
+            <li>2.5 kg of propellant per full module and a 23-litre chamber. BAE does not publish these for the Archer.</li>
+            <li>The shell's drag follows the G7 reference curve, scaled so the top charge reaches BAE's 30 km.</li>
+            <li>Scatter: 0.15% in muzzle speed, 0.5% in drag, 0.3 mrad in elevation, 1 mrad in direction.</li>
+            <li>RDX/TNT filling worth 1.1 times its weight in TNT, and 2,500 effective fragments per shell.</li>
+            <li>The barrel elevates at 8° a second.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Left out</h3>
+          <ul>
+            <li>Spin drift and shell wobble, which need the shell's full aerodynamic tables.</li>
+            <li>Hills: the gun and target are at the same height, at sea level.</li>
+            <li>Weather that changes with height, barrel wear and propellant temperature.</li>
+            <li>Fuze settings: every shell bursts on the ground.</li>
+          </ul>
+          <p class="fine">This is a teaching model. It is not firing-table data and cannot be used to aim anything.</p>
+        </div>
+      </div>
     </section>
 
     <section class="card">
-      <h2>Archer at a glance</h2>
-      <dl class="facts">
-        <div><dt>Gun</dt><dd>155 mm, 52-calibre barrel</dd></div>
-        <div><dt>Carrier</dt><dd>Volvo 6×6 articulated truck</dd></div>
-        <div><dt>Loading</dt><dd>Automated, about 20 rounds ready</dd></div>
-        <div><dt>Rate of fire</dt><dd>Roughly 6–8 rounds a minute</dd></div>
-        <div><dt>Range</dt><dd>About 30 km standard, 50+ km guided</dd></div>
-        <div><dt>Tactic</dt><dd>Shoot and scoot: fire, then move</dd></div>
-      </dl>
+      <h2>Sources</h2>
+      <ul class="sources">
+        <li><a href="https://www.baesystems.com/en/product/archer">BAE Systems: ARCHER Mobile Howitzer product page</a> (rate of fire, MRSI, magazine)</li>
+        <li><a href="https://www.baesystems.com/dam/jcr:2f6ba326-1c5a-4263-9eeb-1731a8f8dae4">BAE Systems: ARCHER 6x6 brochure</a> and <a href="https://www.baesystems.com/dam/jcr:e7b855a1-b9cb-4f52-896a-91dae5da58f5">8x8 brochure</a> (technical data tables)</li>
+        <li><a href="https://www.baesystems.com/dam/jcr:2b61caee-8578-43ab-9899-33e6312a642f/155mm_brochure_February_2026.pdf">BAE Systems: 155 mm Artillery Ammunition brochure</a> (L15 shell: 43.5 kg, 11.3 kg filling, 874 mm)</li>
+        <li><a href="https://en.wikipedia.org/wiki/Archer_Artillery_System">Wikipedia: Archer Artillery System</a> (charge magazine layout, older rate figures)</li>
+        <li>Kinney and Graham, <i>Explosive Shocks in Air</i> (blast equation); Gurney (fragment speed); ICAO Standard Atmosphere.</li>
+        <li>Vehicle look based on <a href="https://skfb.ly/ouEzN">"Archer Artillery System" by Idmenthal</a> on Sketchfab. The 3-D model here is built from scratch in code and does not use that file.</li>
+      </ul>
     </section>
   </main>
 
   <footer class="wrap foot">
-    <p>Simplified model: flat ground, no wind, no Earth rotation, a point-mass 43.5 kg shell, and a fresh propellant charge picked for every round. Figures for the Archer are approximate public numbers, not firing-table data. For learning, not for aiming anything.</p>
+    <p>An educational physics simulation. Figures marked official are quoted from the sources above; everything else is calculated or assumed as described.</p>
   </footer>
 
-  <script src="physics.js"></script>
-  <script src="app.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/models.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>
