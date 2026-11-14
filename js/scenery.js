@@ -68,7 +68,7 @@
   }
 
   // Clearings. The gun stands at the back of a long meadow and fires across it.
-  const GUN_CLEAR = { back: 60, fwd: 260, half: 70 };
+  const GUN_CLEAR = { back: 60, fwd: 420, half: 70 };   // a 420 m lane, so even the flattest round clears the trees
   function gunClear(x, z) { const ex = x > 0 ? x / GUN_CLEAR.fwd : x / GUN_CLEAR.back; return Math.hypot(ex, z / GUN_CLEAR.half); }
   const TGT = { x: 6, z: 20, rx: 88, rz: 118 };   // clearing centre relative to the aim point, and its radii
 
@@ -256,7 +256,7 @@
         fn(px, pz, d);
       }
     };
-    place(7 / Math.sqrt(q), 0, 330, function (x, z, d) {
+    place(7.5 / Math.sqrt(q), 0, 330, function (x, z, d) {
       const cl = clear(x, z);
       if (cl < 0.97 + r() * 0.12) { if (cl < 0.9 && r() < 0.0045) near.rock.push([x, z, 0.4 + r() * 1.1, r()]); return; }
       const f = land(x, z)[0] * smooth(0.97, 1.25, cl);
@@ -264,7 +264,7 @@
       const edge = cl < 1.35;                       // birch like the light at the forest edge
       const kind = r() < (edge ? 0.22 : 0.07) ? 'birch' : 'spruce', h = kind === 'birch' ? 11 + r() * 8 : 13 + r() * 13;
       const t = [x, z, h, r()];
-      (d < 170 ? near : mid)[kind].push(t);
+      (d < 110 ? near : mid)[kind].push(t);                // only trees near the action cast shadows
       if (r() < 0.012) near.rock.push([x, z + 3, 0.5 + r() * 1.3, r()]);
     });
     place(20 / Math.sqrt(q), 330, 1700, function (x, z) {
@@ -275,8 +275,15 @@
     });
 
     const g = new T.Group(), d = new T.Object3D(), col = new T.Color();
-    const inst = function (geo, list, shadow, tint) {
-      if (!list.length) return;
+    g.userData.centre = new T.Vector3(cx, 0, cz); g.userData.cull = [];
+    // Shadow casters always draw. The rest is split into eight sectors, each culled against the view.
+    const inst = function (geo, all, shadow, tint) {
+      if (!all.length) return;
+      const sectors = shadow ? [all] : [[], [], [], [], [], [], [], []];
+      if (!shadow) all.forEach(function (t) { sectors[Math.min(7, Math.floor((Math.atan2(t[1] - cz, t[0] - cx) + Math.PI) / (2 * Math.PI) * 8))].push(t); });
+      sectors.forEach(function (list) { if (list.length) instSector(geo, list, shadow, tint); });
+    };
+    const instSector = function (geo, list, shadow, tint) {
       const m = new T.InstancedMesh(geo, TREE_MAT, list.length);
       list.forEach(function (t, i) {
         const w = 0.85 + t[3] * 0.35;
@@ -286,6 +293,14 @@
       });
       m.castShadow = shadow; m.receiveShadow = true; m.frustumCulled = false;
       g.add(m);
+      if (!shadow) {
+        const c = new T.Vector3();
+        list.forEach(function (t) { c.x += t[0]; c.z += t[1]; });
+        c.multiplyScalar(1 / list.length); c.y = 12;
+        let rad = 0;
+        list.forEach(function (t) { rad = Math.max(rad, Math.hypot(t[0] - c.x, t[1] - c.z)); });
+        g.userData.cull.push({ m: m, s: new T.Sphere(c, rad + 20) });
+      }
     };
     inst(G.spruce, near.spruce, true); inst(G.birch, near.birch, true);
     inst(G.spruce, mid.spruce, false); inst(G.birch, mid.birch, false);
@@ -354,7 +369,8 @@
     // the gun's road: in from behind, through the firing position, out across the meadow and into the trees
     const gunRoad = roadMesh([[-2600, -420], [-1200, -150], [-420, -6], [-140, 0], [0, 0], [140, 0], [330, 26], [560, 150], [900, 420], [1500, 640]], 6);
     scene.add(gunRoad.mesh);
-    scene.add(plant(0, 0, gunClear, gunRoad.samples, 11));
+    const plantedGun = plant(0, 0, gunClear, gunRoad.samples, 11);
+    scene.add(plantedGun);
 
     let tgtGroup = null, tgtRoad = null;
     function setTarget(R) {
@@ -367,7 +383,19 @@
       tgtGroup = plant(cx, cz, function (x, z) { return Math.hypot((x - cx) / TGT.rx, (z - cz) / TGT.rz); }, tgtRoad.samples, 23 + Math.round(R));
       scene.add(tgtGroup);
     }
-    function update(camera) { sky.position.copy(camera.position); }
+    // Each forest draws only when the camera is within a few kilometres of it, and only the sectors in view.
+    const frustum = new T.Frustum(), pv = new T.Matrix4(), regions = [];
+    const gunTrees = plantedGun;
+    regions.push(gunTrees);
+    function update(camera) {
+      sky.position.copy(camera.position);
+      camera.updateMatrixWorld(); pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pv);
+      [gunTrees, tgtGroup].forEach(function (g) {
+        if (!g) return;
+        g.visible = camera.position.distanceTo(g.userData.centre) < 4000;
+        if (g.visible) g.userData.cull.forEach(function (c) { c.m.visible = frustum.intersectsSphere(c.s); });
+      });
+    }
     return { setTarget: setTarget, update: update };
   }
 

@@ -26,7 +26,7 @@
   const S = {
     t: TSTART, playing: false, started: false, speed: 'smart', factor: 1, res: null, opt: null, fx: null,
     viewMode: 'auto', view: 'gun', ev: [], sounds: [], shake: 0, follow: 0, targets: [], siteDirty: false,
-    banner: false, wx: 0, wz: 0, orbit: false, sel: 0, caption: ''
+    banner: false, wx: 0, wz: 0, orbit: false, sel: 0, caption: '', vpVisible: true, chartsVisible: true, chartsDirty: true
   };
 
   /* ================= inputs ================= */
@@ -65,7 +65,9 @@
     S.wx = -S.opt.wind * Math.cos(rel); S.wz = -S.opt.wind * Math.sin(rel);
     if (S.res.ok) S.res.tEnd = S.res.lastImpact + 3;           // the run stops 3 s after the last burst
     buildMission();
+    warmUp();
     fillPanels();
+    S.chartsDirty = true;
     resetMission(S.started);
     sizeCharts();
   }
@@ -75,7 +77,75 @@
   const lights = []; let lightNext = 0;
   const puffs = []; let puffNext = 0;
   let debris = [], flashes = [], rings = [], decals = [], fires = [], clods = [], shellObjs = [];
-  let ejectaTex = null, craterTex = null, earthMat = null, clodGeo = null;
+  let ejectaTex = null, craterTex = null, earthMat = null, clodGeo = null, smokeLayer = null, fireLayer = null;
+  const tmpObj = T ? new T.Object3D() : null, tmpCol = T ? new T.Color() : null;
+
+  // Camera-facing quads drawn in one call per layer: smoke (sorted, normal blending) and flame (additive).
+  function particleLayer(n, add) {
+    const geo = new T.InstancedBufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
+    geo.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    const off = new T.InstancedBufferAttribute(new Float32Array(n * 4), 4), col = new T.InstancedBufferAttribute(new Float32Array(n * 4), 4), rot = new T.InstancedBufferAttribute(new Float32Array(n), 1);
+    [off, col, rot].forEach(function (a) { a.setUsage(T.DynamicDrawUsage); });
+    geo.setAttribute('iOff', off); geo.setAttribute('iCol', col); geo.setAttribute('iRot', rot);
+    geo.instanceCount = 0;
+    const mat = new T.ShaderMaterial({
+      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: null } }]),
+      vertexShader: [
+        '#include <common>',
+        'attribute vec4 iOff; attribute vec4 iCol; attribute float iRot; varying vec2 vUv; varying vec4 vCol;',
+        '#include <fog_pars_vertex>',
+        '#include <logdepthbuf_pars_vertex>',
+        'void main() {',
+        '  vUv = uv; vCol = iCol;',
+        '  vec4 mvPosition = modelViewMatrix * vec4(iOff.xyz, 1.0);',
+        '  float c = cos(iRot), s = sin(iRot);',
+        '  mvPosition.xy += mat2(c, s, -s, c) * position.xy * iOff.w;',
+        '  gl_Position = projectionMatrix * mvPosition;',
+        '#include <logdepthbuf_vertex>',
+        '#include <fog_vertex>',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        '#include <common>',
+        'uniform sampler2D map; varying vec2 vUv; varying vec4 vCol;',
+        '#include <fog_pars_fragment>',
+        '#include <logdepthbuf_pars_fragment>',
+        'void main() {',
+        '#include <logdepthbuf_fragment>',
+        '  gl_FragColor = vec4(vCol.rgb, texture2D(map, vUv).a * vCol.a);',
+        '#include <fog_fragment>',
+        '}'
+      ].join('\n'),
+      transparent: true, depthWrite: false, fog: !add, blending: add ? T.AdditiveBlending : T.NormalBlending
+    });
+    mat.uniforms.map.value = puffTex;
+    const mesh = new T.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = add ? 3 : 2;
+    return { mesh: mesh, geo: geo, off: off, col: col, rot: rot, n: n, mat: mat };
+  }
+  const liveSmoke = [], liveFire = [];
+  function writeLayers() {
+    liveSmoke.length = 0; liveFire.length = 0;
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    for (let i = 0; i < puffs.length; i++) {
+      const p = puffs[i];
+      if (!p.live) continue;
+      p.d = (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy) + (p.z - cz) * (p.z - cz);
+      (p.add ? liveFire : liveSmoke).push(p);
+    }
+    liveSmoke.sort(function (a, b) { return b.d - a.d; });               // far to near
+    [[smokeLayer, liveSmoke], [fireLayer, liveFire]].forEach(function (pair) {
+      const L = pair[0], list = pair[1], n = Math.min(list.length, L.n), o = L.off.array, c = L.col.array, r = L.rot.array;
+      for (let i = 0; i < n; i++) {
+        const p = list[i];
+        o[i * 4] = p.x; o[i * 4 + 1] = p.y; o[i * 4 + 2] = p.z; o[i * 4 + 3] = p.sz;
+        c[i * 4] = p.r; c[i * 4 + 1] = p.g; c[i * 4 + 2] = p.b; c[i * 4 + 3] = p.a; r[i] = p.rot;
+      }
+      L.geo.instanceCount = n;
+      L.off.needsUpdate = true; L.col.needsUpdate = true; L.rot.needsUpdate = true;
+    });
+  }
   const v1 = T ? new T.Vector3() : null, v2 = T ? new T.Vector3() : null, focus = T ? new T.Vector3() : null;
   const XAXIS = T ? new T.Vector3(1, 0, 0) : null;
   const V = {
@@ -112,8 +182,8 @@
   function init3D() {
     try { renderer = new T.WebGLRenderer({ canvas: $('view'), antialias: true, logarithmicDepthBuffer: true }); }
     catch (e) { renderer = null; return false; }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+    PR.cur = Math.min(PR.max, 1.5); renderer.setPixelRatio(PR.cur);
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap; renderer.shadowMap.autoUpdate = false;
     scene = new T.Scene();
     camera = new T.PerspectiveCamera(40, 16 / 9, 0.25, 700000);
     land = window.Scenery.build(scene);
@@ -144,11 +214,9 @@
       gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
       g.fillStyle = gr; g.fillRect(0, 0, n, n);
     });
-    for (let i = 0; i < 900; i++) {
-      const sp = new T.Sprite(new T.SpriteMaterial({ map: puffTex, transparent: true, opacity: 0, depthWrite: false }));
-      sp.visible = false; scene.add(sp);
-      puffs.push({ sp: sp, live: false });
-    }
+    for (let i = 0; i < 1100; i++) puffs.push({ live: false, add: false, r: 1, g: 1, b: 1, rot: 0, sz: 1, a: 0 });
+    smokeLayer = particleLayer(1100, false); fireLayer = particleLayer(500, true);
+    scene.add(smokeLayer.mesh, fireLayer.mesh);
     // the ground after a burst: a scorched centre, rays of thrown soil and loose clods
     ejectaTex = canvasTex(256, function (g, n) {
       const c = n / 2;
@@ -179,6 +247,15 @@
     labelGun = label('Archer'); labelTgt = label('Target'); scene.add(labelGun, labelTgt);
     resize3D();
     return true;
+  }
+  // Resolution follows the frame rate: down a step after a slow second, back up after a few smooth ones.
+  const PR = { max: Math.min(window.devicePixelRatio || 1, 2), min: 0.75, cur: 1, slow: 0, fast: 0 };
+  function adaptResolution(dt) {
+    if (dt >= 0.024) { PR.slow += dt; PR.fast = 0; } else if (dt < 0.0175) { PR.fast += dt; PR.slow = Math.max(0, PR.slow - dt); }
+    let next = PR.cur;
+    if (PR.slow > 0.9 && PR.cur > PR.min) next = Math.max(PR.min, PR.cur - 0.25);
+    else if (PR.fast > 4 && PR.cur < PR.max) next = Math.min(PR.max, PR.cur + 0.25);
+    if (next !== PR.cur) { PR.cur = next; PR.slow = 0; PR.fast = 0; renderer.setPixelRatio(next); resize3D(); }
   }
   function resize3D() {
     if (!renderer) return;
@@ -274,8 +351,8 @@
     const p = puffs[puffNext]; puffNext = (puffNext + 1) % puffs.length;
     p.live = true; p.age = 0; p.x = o.x; p.y = o.y; p.z = o.z; p.vx = o.vx || 0; p.vy = o.vy || 0; p.vz = o.vz || 0;
     p.drag = o.drag || 1; p.rise = o.rise || 0; p.life = o.life; p.s0 = o.s0; p.s1 = o.s1; p.op = o.op; p.wind = o.add ? 0 : 1;
-    p.sp.material.color.set(o.color); p.sp.material.blending = o.add ? T.AdditiveBlending : T.NormalBlending;
-    p.sp.material.rotation = Math.random() * 6.28; p.sp.material.opacity = 0; p.sp.visible = true;
+    tmpCol.set(o.color); p.r = tmpCol.r; p.g = tmpCol.g; p.b = tmpCol.b; p.add = !!o.add;
+    p.rot = Math.random() * 6.28; p.a = 0; p.sz = o.s0;
   }
   function pulse(x, y, z, peak, dur, reach) {
     const L = lights[lightNext]; lightNext = (lightNext + 1) % lights.length;
@@ -308,6 +385,31 @@
     debris.push({ pts: pts, pos: pos, vel: vel, n: n, age: 0, life: o.life || 8 });
   }
 
+  // One hidden frame with one of everything a shot or a burst creates, so no shader compiles mid-mission.
+  let warmed = false;
+  function warmUp() {
+    if (warmed || !renderer || !S.res || !S.res.ok) return;
+    warmed = true;
+    const keep = decals.length, f = archer.group.position;
+    crater(f.x + 30, f.z + 30); throwClods(f.x + 30, f.z + 30, 2);
+    spawnDebris(f.x + 30, f.z + 30, 4, 1); spawnDebris(f.x + 30, f.z + 30, 4, 1, { add: true, color: 0xffc070 });
+    flash(f.x + 30, 2, f.z + 30, 1, 0.1);
+    const rg = new T.Mesh(new T.RingGeometry(0.93, 1, 8), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: T.DoubleSide, depthWrite: false }));
+    rg.rotation.x = -Math.PI / 2; rg.position.set(f.x + 30, 0.3, f.z + 30); scene.add(rg);
+    puff({ x: 30, y: 2, z: 30, life: 0.1, s0: 1, s1: 1, op: 0.5, color: 0xffffff }); puff({ x: 30, y: 2, z: 30, life: 0.1, s0: 1, s1: 1, op: 0.5, color: 0xffffff, add: true });
+    writeLayers();
+    const sv = shellObjs.map(function (o) { return o.model.group.visible; });
+    shellObjs.forEach(function (o) { o.model.group.visible = true; o.glow.visible = true; });
+    camera.position.set(60, 25, 60); camera.lookAt(30, 0, 30);
+    renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera);
+    shellObjs.forEach(function (o, i) { o.model.group.visible = sv[i]; o.glow.visible = false; });
+    scene.remove(rg); rg.geometry.dispose(); rg.material.dispose();
+    decals.splice(keep).forEach(function (m) { scene.remove(m); });
+    clods = []; debris.forEach(function (d) { scene.remove(d.pts); }); debris = [];
+    flashes.forEach(function (fl) { scene.remove(fl.core, fl.halo); }); flashes = [];
+    puffs.forEach(function (p) { p.live = false; }); smokeLayer.geo.instanceCount = 0; fireLayer.geo.instanceCount = 0;
+    CAM.key = '';
+  }
   function crater(x, z) {
     const fx = S.fx, c = Math.max(1.1, fx.craterDiameter / 2 * 1.15), spin = Math.random() * 6.283;
     const ej = new T.Mesh(new T.CircleGeometry(Math.max(6, fx.fireballRadius * 2.4), 40),
@@ -333,7 +435,7 @@
     clods.push({ m: m, list: list, settled: false }); decals.push(m);
   }
   function updateClods(dt) {
-    const d = new T.Object3D();
+    const d = tmpObj;
     clods.forEach(function (c) {
       if (c.settled) return;
       let moving = 0;
@@ -431,15 +533,15 @@
       const p = puffs[i];
       if (!p.live) continue;
       p.age += dt;
-      if (p.age >= p.life) { p.live = false; p.sp.visible = false; continue; }
+      if (p.age >= p.life) { p.live = false; continue; }
       const k = Math.exp(-p.drag * dt), u = p.age / p.life;
       p.vx *= k; p.vz *= k; p.vy = p.vy * k + p.rise * dt;
       p.x += (p.vx + S.wx * p.wind) * dt; p.y += p.vy * dt; p.z += (p.vz + S.wz * p.wind) * dt;
       const sz = p.s0 + (p.s1 - p.s0) * (1 - Math.pow(1 - u, 2.4));
       if (p.y < sz * 0.22) p.y = sz * 0.22;
-      p.sp.position.set(p.x, p.y, p.z); p.sp.scale.set(sz, sz, 1);
-      p.sp.material.opacity = p.op * Math.min(1, p.age / 0.06) * Math.pow(1 - u, 1.4);
+      p.sz = sz; p.a = p.op * Math.min(1, p.age / 0.06) * Math.pow(1 - u, 1.4);
     }
+    writeLayers();
     for (let i = debris.length - 1; i >= 0; i--) {
       const d = debris[i], pos = d.pos, vel = d.vel, dr = 1 - 0.3 * dt;
       d.age += dt;
@@ -485,7 +587,8 @@
   }
   function clearEffects() {
     if (!renderer) return;
-    puffs.forEach(function (p) { p.live = false; p.sp.visible = false; });
+    puffs.forEach(function (p) { p.live = false; });
+    if (smokeLayer) { smokeLayer.geo.instanceCount = 0; fireLayer.geo.instanceCount = 0; }
     clods = [];
     debris.forEach(function (d) { scene.remove(d.pts); d.pts.geometry.dispose(); d.pts.material.dispose(); });
     flashes.forEach(function (f) { scene.remove(f.core, f.halo); f.core.material.dispose(); f.halo.material.dispose(); });
@@ -567,10 +670,10 @@
       sh.forEach(function (s, i) { if (t >= s.fireAt) k = i; });
       if (k === 0 && n > 1 && t < sh[1].fireAt - 1.5) return 'Round 1 is away with ' + sh[0].T.toFixed(0) + ' s to fly, and the loader is already ramming round 2';
       if (!mrsi) return 'Same arc every time, so each round lands ' + S.opt.cycle.toFixed(1) + ' s after the one before';
-      if (k < n - 1) return 'Each later round flies a flatter, faster arc, so it can leave later and still arrive with the others';
+      if (k < n - 1) return 'Each later round flies a lower arc with a shorter flight time, so it can leave later and still arrive with the others';
       return 'All ' + n + ' rounds are in the air' + (r.firstImpact - r.lastFire >= OF.outOfAction ? ', and the Archer can drive off before the first one lands' : '');
     }
-    if (view === 'arc') return 'From the side: ' + n + ' arcs of different heights, one end point';
+    if (view === 'arc') return 'From the side: ' + n + ' arcs of different heights, all ending on the battery';
     if (view === 'shell') return 'Riding with round 1, the first fired and the highest, ' + num(sh[0].cur ? sh[0].cur.y : 0) + ' m up';
     if (t < r.firstImpact) return mrsi && n > 1 ? 'No warning for the battery: all ' + n + ' rounds arrive within ' + r.spreadT.toFixed(2) + ' s' : 'Watch the target: the first round is about to land';
     return '';
@@ -595,7 +698,7 @@
   function update3D(dtSim, dtReal) {
     const r = S.res, t = S.t;
     if (!renderer) return;
-    if (!r || !r.ok) { renderer.render(scene, camera); return; }
+    if (!r || !r.ok) { if (S.vpVisible) { renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera); } return; }
 
     // gun
     const pose = gunPose(t), since = sinceShot(t);
@@ -650,7 +753,7 @@
     S.followIdx = view === 'shell' ? sel : -1; S.followMode = mode;
     const key = view + ':' + (view === 'shell' ? sel : '');
     const k = 1 - Math.exp(-12 * dtReal), kd = 1 - Math.exp(-(CAM.key === key ? 3 : 12) * dtReal);
-    if (CAM.key !== key) { CAM.key = key; CAM.az = az; CAM.el = el; CAM.dist = dist; }   // a cut, not a sweep across kilometres
+    if (CAM.key !== key) { CAM.key = key; CAM.az = az; CAM.el = el; CAM.dist = dist; CAM.cut = true; }   // a cut, not a sweep across kilometres
     CAM.az += (az - CAM.az) * k; CAM.el += (el - CAM.el) * k; CAM.dist += (dist - CAM.dist) * kd;
     const ra = B.rad(CAM.az), re = B.rad(CAM.el);
     camera.position.set(focus.x + CAM.dist * Math.cos(re) * Math.cos(ra), Math.max(0.6, focus.y + CAM.dist * Math.sin(re)), focus.z + CAM.dist * Math.cos(re) * Math.sin(ra));
@@ -694,42 +797,47 @@
     if (view === 'shell' && mode === 'air' && S.playing) { const sp = speedAt(r.shells[sel], r.shells[sel].cur.kf); SND.setWind(0.05 + 0.3 * clamp(sp / 900, 0, 1), 250 + sp * 1.4); }
     else SND.setWind(S.started ? 0.018 : 0, 320);
 
+    S.frameNo = (S.frameNo || 0) + 1;
+    if (!S.vpVisible) return;
+    if (S.frameNo % 2 === 0 || CAM.cut) { renderer.shadowMap.needsUpdate = true; CAM.cut = false; }
+    adaptResolution(dtReal);
     renderer.render(scene, camera);
   }
 
   /* ================= HUD ================= */
   let hudHtml = '';
+  function setText(id, txt) { const el = $(id); if (el._t !== txt) { el._t = txt; el.textContent = txt; } }
   function setHudLine(h) { if (h !== hudHtml) { hudHtml = h; $('hudLine').innerHTML = h; } }
   function updateHud() {
     const r = S.res, t = S.t;
     const done = !!(r && r.ok && t >= r.lastImpact), tc = done ? r.lastImpact : t;
-    $('hudClock').textContent = (tc < 0 ? 'T− ' : 'T+ ') + Math.abs(tc).toFixed(1) + ' s';
-    $('hudClock').classList.toggle('final', done);
-    if (!r || !r.ok) { setHudLine(r ? r.reason : ''); $('hudSub').textContent = ''; $('loadbar').style.visibility = 'hidden'; $('telemetry').textContent = ''; return; }
+    setText('hudClock', (tc < 0 ? 'T− ' : 'T+ ') + Math.abs(tc).toFixed(1) + ' s');
+    if (updateHud.done !== done) { updateHud.done = done; $('hudClock').classList.toggle('final', done); }
+    if (!r || !r.ok) { setHudLine(r ? r.reason : ''); setText('hudSub', ''); $('loadbar').style.visibility = 'hidden'; setText('telemetry', ''); return; }
     const sh = r.shells, n = sh.length;
     let j = -1;
     for (let i = 0; i < n; i++) if (t < sh[i].fireAt) { j = i; break; }
     if (j >= 0) {
       const prev = j ? sh[j - 1].fireAt : TSTART, need = j ? S.opt.cycle : -TSTART - 0.5, p = clamp((t - prev) / need, 0, 1), s = sh[j];
       setHudLine('Round ' + (j + 1) + ' of ' + n + ' · charge ' + modsHtml(s.zone) + zoneLabel(s.zone) + ' · elevation ' + s.thDeg.toFixed(1) + '°');
-      $('hudSub').textContent = p < 1 ? 'Loading ' + Math.round(p * 100) + '%' : 'Loaded. Holding ' + (s.fireAt - t).toFixed(1) + ' s so it arrives on time';
+      setText('hudSub', p < 1 ? 'Loading ' + Math.round(p * 100) + '%' : 'Loaded. Holding ' + (s.fireAt - t).toFixed(1) + ' s so it arrives on time');
       $('loadbar').style.visibility = 'visible'; $('loadbar').classList.toggle('ready', p >= 1); $('hudLoad').style.width = (p * 100) + '%';
     } else {
       const air = sh.filter(function (s) { return t < s.impactAt; }).length;
       setHudLine(air ? 'All ' + n + ' rounds fired · ' + air + ' in the air' : 'Fire mission complete');
-      $('hudSub').textContent = air ? 'Impact in ' + (r.firstImpact - t).toFixed(1) + ' s' : n + (n === 1 ? ' round' : ' rounds') + ' on target, ' + r.lastImpact.toFixed(1) + ' s after the first shot';
+      setText('hudSub', air ? 'Impact in ' + (r.firstImpact - t).toFixed(1) + ' s' : n + (n === 1 ? ' round' : ' rounds') + ' on target, ' + r.lastImpact.toFixed(1) + ' s after the first shot');
       $('loadbar').style.visibility = 'hidden';
     }
-    $('hudSpeed').textContent = '×' + S.factor.toFixed(1) + (S.viewMode === 'auto' ? ' · guided: ' + S.view + ' view' : '');
+    setText('hudSpeed', '×' + S.factor.toFixed(1) + (S.viewMode === 'auto' ? ' · guided: ' + S.view + ' view' : ''));
     const fi = S.followIdx, s = fi >= 0 ? sh[fi] : null;
     if (s && S.followMode === 'air' && s.cur) {
       const c = s.cur, sp = speedAt(s, c.kf), air = B.airAt(Math.max(0, c.y));
-      $('telemetry').textContent = 'Round  ' + (fi + 1) + '\nHeight ' + num(c.y) + ' m\nSpeed  ' + num(sp) + ' m/s  Mach ' + (sp / air.sound).toFixed(2) + '\nTo go  ' + ((r.R - c.x) / 1000).toFixed(1) + ' km';
+      setText('telemetry', 'Round  ' + (fi + 1) + '\nHeight ' + num(c.y) + ' m\nSpeed  ' + num(sp) + ' m/s  Mach ' + (sp / air.sound).toFixed(2) + '\nTo go  ' + ((r.R - c.x) / 1000).toFixed(1) + ' km');
     } else if (s && S.followMode === 'wait') {
-      $('telemetry').textContent = 'Round  ' + (fi + 1) + '\nFires in ' + (s.fireAt - t).toFixed(1) + ' s\nCharge ' + zoneLabel(s.zone) + ', ' + s.thDeg.toFixed(1) + '°';
+      setText('telemetry', 'Round  ' + (fi + 1) + '\nFires in ' + (s.fireAt - t).toFixed(1) + ' s\nCharge ' + zoneLabel(s.zone) + ', ' + s.thDeg.toFixed(1) + '°');
     } else if (s && S.followMode === 'down') {
-      $('telemetry').textContent = 'Round  ' + (fi + 1) + '\nLanded at T+ ' + s.impactAt.toFixed(1) + ' s\nAt ' + s.vImp.toFixed(0) + ' m/s, ' + s.angImpDeg.toFixed(0) + '° steep';
-    } else $('telemetry').textContent = '';
+      setText('telemetry', 'Round  ' + (fi + 1) + '\nLanded at T+ ' + s.impactAt.toFixed(1) + ' s\nAt ' + s.vImp.toFixed(0) + ' m/s, ' + s.angImpDeg.toFixed(0) + '° steep');
+    } else setText('telemetry', '');
     let sig = S.view === 'shell' ? 'f' + fi : '';
     sh.forEach(function (q) { sig += t < q.fireAt ? 'w' : t < q.impactAt ? 'a' : 'd'; });
     if (sig !== updateHud.sig) {
@@ -752,6 +860,7 @@
     o.c = cv.getContext('2d'); o.c.setTransform(dpr, 0, 0, dpr, 0, 0); o.w = r.width; o.h = r.height;
   }
   function sizeCharts() {
+    S.chartsDirty = true;
     const n = S.res && S.res.ok ? S.res.shells.length : 3;
     $('timeline').style.height = Math.max(128, 32 + n * 32) + 'px';
     fitCanvas($('profile'), P); fitCanvas($('timeline'), TL);
@@ -974,13 +1083,18 @@
       update3D(dtSim, dtReal);
       processSounds();
     } else update3D(0, dtReal);
-    updateHud(); drawProfile(); drawTimeline();
+    updateHud();
+    // charts: only when on screen, only when something changed, at most every other frame
+    if (S.chartsVisible && (S.t !== S.chartT || S.chartsDirty) && (S.frameNo || 0) % 2 === 0) {
+      S.chartT = S.t; S.chartsDirty = false; drawProfile(); drawTimeline();
+    }
     requestAnimationFrame(frame);
   }
 
   // Test hook: advance the simulation by `seconds` in fixed steps, independent of the frame rate.
   window.archerSim = {
     views: V,
+    stats: function () { return renderer ? { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: PR.cur, smoke: smokeLayer.geo.instanceCount, fire: fireLayer.geo.instanceCount } : null; },
     advance: function (seconds, step) {
       const r = S.res; if (!r || !r.ok) return null;
       step = step || 1 / 30;
@@ -1092,6 +1206,19 @@
     e.preventDefault();
   });
   window.addEventListener('resize', function () { resize3D(); sizeCharts(); });
+  if (window.IntersectionObserver) {                 // skip work for whatever is scrolled out of view
+    new IntersectionObserver(function (es) { S.vpVisible = es[es.length - 1].isIntersecting || !!document.fullscreenElement; }).observe($('viewport'));
+    const seen = new Map();
+    const io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { seen.set(e.target, e.isIntersecting); });
+      const v = Array.from(seen.values()).some(Boolean);
+      if (v && !S.chartsVisible) S.chartsDirty = true;
+      S.chartsVisible = v;
+    });
+    io.observe($('profile')); io.observe($('timeline'));
+  }
+  document.addEventListener('fullscreenchange', function () { if (document.fullscreenElement) S.vpVisible = true; });
+  $('paths').addEventListener('change', function () { S.chartsDirty = true; });
   if (window.ResizeObserver) {                       // also catches the page becoming visible after loading hidden
     const ro = new ResizeObserver(function () { resize3D(); sizeCharts(); });
     ro.observe($('viewport')); ro.observe($('profile'));

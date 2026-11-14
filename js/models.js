@@ -38,6 +38,49 @@
     g.translate(0, 0, -width / 2 + (z0 || 0));
     return mesh(g, m, 0, 0, 0, parent);
   }
+  // Fewer draw calls: meshes that never move relative to each other and share a material become one mesh.
+  // `movers` are the nodes that animate or that a wreck changes; each is merged on its own, and tagged
+  // parts (tyres, tarps, nets, glass) are left as they are.
+  const _inv = new T.Matrix4(), _rel = new T.Matrix4();
+  function mergeStatic(root, movers) {
+    root.updateMatrixWorld(true);
+    const stop = new Set(movers); stop.add(root);
+    stop.forEach(function (node) {
+      const buckets = new Map();
+      (function walk(o) {
+        o.children.forEach(function (c) {
+          if (stop.has(c) || c.userData.part) return;
+          if (c.isMesh && !c.isInstancedMesh && !Array.isArray(c.material) && !c.material.map && !c.customDepthMaterial) {
+            const k = c.material.uuid + (c.castShadow ? 's' : '');
+            if (!buckets.has(k)) buckets.set(k, []);
+            buckets.get(k).push(c);
+          }
+          walk(c);
+        });
+      })(node);
+      _inv.copy(node.matrixWorld).invert();
+      buckets.forEach(function (list) {
+        if (list.length < 2) return;
+        const parts = list.map(function (m) {
+          const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+          g.applyMatrix4(_rel.multiplyMatrices(_inv, m.matrixWorld));
+          return g;
+        });
+        let n = 0;
+        parts.forEach(function (g) { n += g.attributes.position.count; });
+        const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+        let o = 0;
+        parts.forEach(function (g) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); });
+        const geo = new T.BufferGeometry();
+        geo.setAttribute('position', new T.BufferAttribute(pos, 3)); geo.setAttribute('normal', new T.BufferAttribute(nor, 3));
+        geo.computeBoundingSphere();
+        const merged = new T.Mesh(geo, list[0].material);
+        merged.castShadow = list[0].castShadow; merged.receiveShadow = true;
+        list.forEach(function (m) { m.parent.remove(m); });
+        node.add(merged);
+      });
+    });
+  }
   function shadows(root) { root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); }
   function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -194,6 +237,7 @@
     const muzzle = new T.Object3D(); muzzle.position.set(BARREL_FWD, 0, 0); recoil.add(muzzle);
 
     shadows(g);
+    mergeStatic(g, [body, turret, cradle, recoil]);
     return { group: g, body: body, turret: turret, cradle: cradle, recoil: recoil, muzzle: muzzle, trunnionH: TRUNNION_H, barrelFwd: BARREL_FWD };
   }
 
@@ -438,8 +482,8 @@
   function trench(len) {
     const g = new T.Group();
     const floor = box(len, 0.02, 0.8, std(0x2a2219, 1, 0), 0, 0.012, 0, g); floor.receiveShadow = true;
-    const spoil = mesh(new T.CylinderGeometry(0.7, 0.7, len, 10, 1, false, 0, Math.PI), E.earth, 0, 0, -0.95, g);
-    spoil.rotation.z = Math.PI / 2; spoil.rotation.y = Math.PI / 2; spoil.scale.set(1, 1, 0.55);
+    const spoil = prism([[-0.9, 0], [0.9, 0], [0.45, 0.42], [-0.45, 0.42]], len, E.earth, g);   // earth thrown up beside it
+    spoil.rotation.y = Math.PI / 2; spoil.position.z = -1.05;
     for (let i = 0; i < Math.round(len / 0.75); i++) box(0.7, 0.22, 0.34, M.sand, -len / 2 + 0.4 + i * 0.75, 0.32, -0.62, g);
     return g;
   }
@@ -478,6 +522,9 @@
     const pole = cyl(0.04, 0.04, 4, M.dark, 0, 2, 0, g, 'y', 6);              // aim point marker
     const flag = box(1.1, 0.65, 0.03, M.red, 0.57, 3.6, 0, g);
     shadows(g); pole.castShadow = false; flag.castShadow = false;
+    const movers = objects.map(function (o) { return o.group; });
+    g.traverse(function (o) { if (o.userData.part && !o.isMesh && !o.isLineSegments) movers.push(o); });
+    mergeStatic(g, movers);
     return { group: g, objects: objects };
   }
   // A wreck burns out: tyres, tarps, nets and glass go, paint chars, and the hulk slumps.
