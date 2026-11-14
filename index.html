@@ -5,13 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Archer MRSI Fire Mission Simulator</title>
   <meta name="description" content="A 3-D physics simulation of how the Archer 155 mm howitzer lands up to six shells on one target at the same moment, built on BAE Systems' published data.">
+  <meta name="theme-color" content="#141415">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
     <div class="wrap">
       <p class="kicker">Artillery System Archer · 155 mm L/52</p>
-      <h1>One gun. Six shells. One impact.</h1>
+      <h1>One gun, six shells, one impact</h1>
       <p class="lead">A physics simulation of how the Archer lands up to six shells on one target at the same moment. It is built on BAE Systems' published data, every number is calculated live, and every assumption is listed at the bottom.</p>
     </div>
   </header>
@@ -132,6 +136,11 @@
         <h2>Firing timeline</h2>
         <p class="sub">Each bar runs from the moment a shell leaves the barrel to the moment it lands. The right-hand ends line up.</p>
         <canvas id="timeline" class="chart" aria-label="Timeline of each shell's flight"></canvas>
+        <p class="legend" aria-hidden="true">
+          <span><i class="key"></i>Loader working</span>
+          <span><i class="key ramp" id="rampKey"></i>In flight, rounds 1 to 6</span>
+          <span><i class="key now"></i>Now</span>
+        </p>
       </section>
     </div>
 

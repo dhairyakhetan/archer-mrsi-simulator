@@ -4,7 +4,7 @@ A 3-D physics simulation of how the Archer 155 mm howitzer lands up to six shell
 
 ## Run it
 
-Open `index.html` in a browser. There is no build step and no install. The 3-D view loads three.js from a CDN, so it needs an internet connection; the charts and tables work without one.
+Open `index.html` in a browser. There is no build step and no install. The 3-D view loads three.js from a CDN and the page loads IBM Plex from Google Fonts, so it needs an internet connection for both; offline, the charts and tables still work and the text falls back to system fonts.
 
 ## Deploy on Vercel
 
