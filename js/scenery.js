@@ -70,7 +70,7 @@
   // Clearings. The gun stands at the back of a long meadow and fires across it.
   const GUN_CLEAR = { back: 60, fwd: 260, half: 70 };
   function gunClear(x, z) { const ex = x > 0 ? x / GUN_CLEAR.fwd : x / GUN_CLEAR.back; return Math.hypot(ex, z / GUN_CLEAR.half); }
-  const TGT = { x: 9, z: 31, rx: 84, rz: 116 };   // clearing centre relative to the aim point, and its radii
+  const TGT = { x: 6, z: 20, rx: 88, rz: 118 };   // clearing centre relative to the aim point, and its radii
 
   function noiseTex() {
     const t = new T.DataTexture(NOISE, NN, NN, T.RGBAFormat);

@@ -369,6 +369,7 @@
     g.add(camoNet(13, 12, [[0, 0, 3.6], [-3.5, -2.5, 2.4], [-3.5, 2.5, 2.4], [3, 3, 2.2], [3, -3, 2.2]]));
     // ready rounds by the gun
     for (let i = 0; i < 5; i++) { const sh = shellProp(); sh.position.set(-2.5, 0.09, -2.4 + i * 0.22); sh.rotation.z = Math.PI / 2; g.add(sh); }
+    for (let i = 0; i < 4; i++) box(1.1, 0.26, 0.3, i % 2 ? E.crate2 : E.crate, -3.1, 0.13 + Math.floor(i / 2) * 0.27, 1.6 + (i % 2) * 0.32, g);
     return g;
   }
   function shellProp() {
@@ -411,26 +412,68 @@
     return g;
   }
 
-  // Layout is relative to the aim point; x is downrange. `area` = side-on area in m2, `hard` = kPa to wreck by blast.
+  // light 4x4 command vehicle, about 4.7 m long
+  function jeep() {
+    const g = new T.Group();
+    box(4.2, 0.22, 0.8, M.dark, 0, 0.62, 0, g);
+    [1.45, -1.35].forEach(function (x) { [1, -1].forEach(function (s) { const w = truckWheel(x, s, g); w.scale.setScalar(0.82); w.position.y = 0.46; w.position.z = s * 0.86; }); });
+    prism([[0.7, 0.7], [2.35, 0.7], [2.35, 1.2], [2.2, 1.32], [0.7, 1.36]], 1.85, E.cab, g);           // bonnet
+    prism([[-2.1, 0.7], [0.75, 0.7], [0.75, 1.45], [-2.1, 1.45]], 1.9, E.body, g);                      // tub
+    tag(box(2.4, 0.75, 1.86, E.tarp, -0.7, 1.82, 0, g), 'tarp');                                         // canvas top
+    const ws = tag(box(0.04, 0.5, 1.6, M.glass, 0.78, 1.72, 0, g), 'glass'); ws.rotation.z = 0.15;
+    const spare = tag(mesh(tireGeo, M.rubber, -2.18, 1.1, 0, g), 'tire'); spare.rotation.y = Math.PI / 2; spare.scale.set(0.55, 0.55, 0.6);
+    cyl(0.012, 0.012, 2.6, M.dark, -1.8, 2.6, 0.7, g, 'y', 4);                                           // whip antenna
+    return g;
+  }
+  function drums() {
+    const g = new T.Group(), r = rng(17), mats = [E.canister, E.tank, E.body2];
+    for (let i = 0; i < 14; i++) {
+      const m = mats[(r() * 3) | 0];
+      if (i < 11) cyl(0.29, 0.29, 0.88, m, (i % 4) * 0.62 - 0.9, 0.44, Math.floor(i / 4) * 0.62 - 0.6, g, 'y', 14);
+      else { const d = cyl(0.29, 0.29, 0.88, m, 1.9 + (i - 11) * 0.1, 0.29, (i - 11) * 0.62 - 0.6, g, 'z', 14); d.rotation.y = r() * 0.4; }
+    }
+    box(0.12, 0.9, 0.12, M.dark, -1.5, 0.45, 0.9, g);                                                   // hand pump
+    return g;
+  }
+  function trench(len) {
+    const g = new T.Group();
+    const floor = box(len, 0.02, 0.8, std(0x2a2219, 1, 0), 0, 0.012, 0, g); floor.receiveShadow = true;
+    const spoil = mesh(new T.CylinderGeometry(0.7, 0.7, len, 10, 1, false, 0, Math.PI), E.earth, 0, 0, -0.95, g);
+    spoil.rotation.z = Math.PI / 2; spoil.rotation.y = Math.PI / 2; spoil.scale.set(1, 1, 0.55);
+    for (let i = 0; i < Math.round(len / 0.75); i++) box(0.7, 0.22, 0.34, M.sand, -len / 2 + 0.4 + i * 0.75, 0.32, -0.62, g);
+    return g;
+  }
+
+  // Layout is relative to the aim point, the centre of the battery; x is downrange. `area` = side-on area in m2, `hard` = kPa to wreck by blast.
   // fragKill = expected fragment hits that wreck it (steel guns are only wrecked by a near-direct blast).
   const SITE = [
-    { name: 'Gun 1', kind: 'gun', x: -9, z: -12, rot: 3.05, area: 6, hard: 100, fragKill: Infinity },
-    { name: 'Gun 2', kind: 'gun', x: -6, z: 9, rot: 3.2, area: 6, hard: 100, fragKill: Infinity },
-    { name: 'Gun 3', kind: 'gun', x: -12, z: 30, rot: 3.1, area: 6, hard: 100, fragKill: Infinity },
-    { name: 'Radar truck', kind: 'radar', x: 16, z: -6, rot: 0.5, area: 22, hard: 50, fragKill: 4 },
-    { name: 'Ammo truck', kind: 'cargo', x: 9, z: 18, rot: -0.8, area: 18, hard: 50, fragKill: 5 },
-    { name: 'Fuel truck', kind: 'fuel', x: 24, z: 26, rot: 1.9, area: 18, hard: 50, fragKill: 5 },
-    { name: 'Command tent', kind: 'tent', x: 30, z: 4, rot: 0.2, area: 20, hard: 20, fragKill: 8 },
-    { name: 'Ammo stack', kind: 'crates', x: 2, z: -2, rot: 0.4, area: 4, hard: 70, fragKill: 3 }
+    { name: 'Gun 1', kind: 'gun', x: -14, z: -24, rot: 3.08, area: 6, hard: 100, fragKill: Infinity },
+    { name: 'Gun 2', kind: 'gun', x: -10, z: -8, rot: 3.18, area: 6, hard: 100, fragKill: Infinity },
+    { name: 'Gun 3', kind: 'gun', x: -15, z: 8, rot: 3.12, area: 6, hard: 100, fragKill: Infinity },
+    { name: 'Gun 4', kind: 'gun', x: -11, z: 24, rot: 3.22, area: 6, hard: 100, fragKill: Infinity },
+    { name: 'Ammo stack', kind: 'crates', x: 2, z: -12, rot: 0.4, area: 4, hard: 70, fragKill: 3 },
+    { name: 'Ammo truck', kind: 'cargo', x: 6, z: 12, rot: -0.8, area: 18, hard: 50, fragKill: 5 },
+    { name: 'Radar truck', kind: 'radar', x: 18, z: -22, rot: 0.5, area: 22, hard: 50, fragKill: 4 },
+    { name: 'Command tent', kind: 'tent', x: 22, z: 4, rot: 0.2, area: 20, hard: 20, fragKill: 8 },
+    { name: 'Command vehicle', kind: 'jeep', x: 14, z: 15, rot: 2.4, area: 8, hard: 40, fragKill: 3 },
+    { name: 'Fuel truck', kind: 'fuel', x: 27, z: 25, rot: 1.9, area: 18, hard: 50, fragKill: 5 },
+    { name: 'Fuel drums', kind: 'drums', x: 16, z: 30, rot: 0.3, area: 3, hard: 30, fragKill: 2 },
+    { name: 'Prime mover 1', kind: 'cargo', x: 37, z: -10, rot: 1.62, area: 18, hard: 50, fragKill: 5, net: true },
+    { name: 'Prime mover 2', kind: 'cargo', x: 38, z: 10, rot: 1.5, area: 18, hard: 50, fragKill: 5, net: true }
   ];
   function buildSite() {
     const g = new T.Group(), objects = [];
     SITE.forEach(function (d) {
-      const o = d.kind === 'gun' ? towedGun() : d.kind === 'tent' ? commandPost() : d.kind === 'crates' ? ammoStack() : truck(d.kind);
+      const o = d.kind === 'gun' ? towedGun() : d.kind === 'tent' ? commandPost() : d.kind === 'crates' ? ammoStack() :
+        d.kind === 'jeep' ? jeep() : d.kind === 'drums' ? drums() : truck(d.kind);
+      if (d.net) o.add(camoNet(10, 5.4, [[-1.6, 0, 4.0], [1.8, 0, 3.9], [-3.6, 0, 3.0]]));
       o.position.set(d.x, 0, d.z); o.rotation.y = d.rot;
       g.add(o);
       if (d.kind === 'gun') { const e = emplacement(); e.position.set(d.x, 0, d.z); e.rotation.y = d.rot; g.add(e); }
       objects.push({ name: d.name, kind: d.kind, x: d.x, z: d.z, area: d.area, hard: d.hard, fragKill: d.fragKill, group: o, rot: d.rot });
+    });
+    [[-4, -16, 10, 0.1], [-5, 16, 11, -0.08], [10, -2, 8, 1.4]].forEach(function (t) {           // slit trenches
+      const tr = trench(t[2]); tr.position.set(t[0], 0, t[1]); tr.rotation.y = Math.PI / 2 + t[3]; g.add(tr);
     });
     const pole = cyl(0.04, 0.04, 4, M.dark, 0, 2, 0, g, 'y', 6);              // aim point marker
     const flag = box(1.1, 0.65, 0.03, M.red, 0.57, 3.6, 0, g);

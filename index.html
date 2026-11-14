@@ -135,6 +135,13 @@
             <label><input type="radio" name="mode" value="normal"><span>Normal fire</span></label>
           </div>
         </div>
+        <div class="ctl">
+          <span class="ctl-l">Aim points</span>
+          <div class="seg" role="radiogroup" aria-label="Aim points">
+            <label title="Each round gets its own aim point, spread over the battery"><input type="radio" name="sheaf" value="open" checked><span>Spread</span></label>
+            <label title="Every round aimed at the centre of the battery"><input type="radio" name="sheaf" value="point"><span>One point</span></label>
+          </div>
+        </div>
         <label class="ctl">
           <span class="ctl-l">Target distance <output id="rangeVal">15.0 km</output></span>
           <input id="range" type="range" min="5" max="30" step="0.25" value="15">
@@ -153,8 +160,8 @@
           </select>
         </label>
         <div class="ctl checks-ctl">
-          <label class="check"><input type="checkbox" id="scatter"> Real-world scatter</label>
-          <button id="reroll" class="btn small" type="button" disabled>Re-roll scatter</button>
+          <label class="check"><input type="checkbox" id="scatter" checked> Real-world scatter</label>
+          <button id="reroll" class="btn small" type="button">Re-roll scatter</button>
         </div>
       </div>
 
@@ -216,7 +223,7 @@
           <tbody></tbody>
         </table>
       </div>
-      <p class="fine">Charge is shown in propellant modules. Aim-off is the sideways correction for wind and the Earth's rotation, in mils (6400 mils = 360°). Select a row to follow that round in the 3-D view.</p>
+      <p class="fine">Charge is shown in propellant modules. Aim-off is the sideways correction for wind and the Earth's rotation, in mils (6400 mils = 360°). Miss is how far each round lands from its own aim point. Select a row to follow that round in the 3-D view.</p>
     </section>
 
     <div class="two">
@@ -227,7 +234,7 @@
       </section>
       <section class="card">
         <h2>Damage at the target</h2>
-        <p class="sub">The target is a towed-gun battery. Blast pressure and expected fragment hits are calculated for each object as the shells land.</p>
+        <p class="sub">The target is a towed-gun battery of four guns and its vehicles. Blast pressure and expected fragment hits are calculated for each object as the shells land.</p>
         <div class="tablewrap">
           <table id="bda">
             <thead><tr><th>Object</th><th>Nearest burst</th><th>Peak blast</th><th>Fragment hits</th><th>Result</th></tr></thead>
@@ -281,7 +288,7 @@
           <ul>
             <li><b>Inside the barrel.</b> A lumped-parameter interior-ballistics model burns the charge and accelerates the shell down 6.95 m of barrel in 0.01 ms steps.</li>
             <li><b>In flight.</b> A 3-D point-mass trajectory, integrated with fourth-order Runge-Kutta at 0.1 s steps: standard atmosphere, G7 drag curve, gravity that weakens with height over a round Earth, the Earth's rotation, and wind.</li>
-            <li><b>Fire control.</b> For every charge, the solver finds the low and the high barrel angle that hit the target, then keeps the largest set whose flight times are at least one loader cycle apart.</li>
+            <li><b>Fire control.</b> For every charge, the solver finds the low and the high barrel angle that hit the target, then keeps the largest set whose flight times are at least one loader cycle apart. Each round is then re-aimed at its own point on the battery, so the rounds land side by side instead of in one hole, and the firing times are worked out so they still arrive together.</li>
             <li><b>At the target.</b> Blast pressure from the Kinney-Graham equation for a surface burst, fragment speed from the Gurney equation, shock-front speed from the Rankine-Hugoniot relation.</li>
             <li><b>Sound.</b> Every bang reaches the camera after distance ÷ 340 m/s, and arrives quieter, duller and with more echo the further it travelled.</li>
           </ul>
@@ -292,7 +299,8 @@
             <li>Top-charge muzzle speed 945 m/s and peak pressure 360 MPa, the usual figures for a 52-calibre NATO gun.</li>
             <li>2.5 kg of propellant per full module and a 23-litre chamber. BAE does not publish these for the Archer.</li>
             <li>The shell's drag follows the G7 reference curve, scaled so the top charge reaches BAE's 30 km.</li>
-            <li>Scatter: 0.15% in muzzle speed, 0.5% in drag, 0.3 mrad in elevation, 1 mrad in direction.</li>
+            <li>Aim points 22 m apart in range and 18 m across, covering the battery.</li>
+            <li>Scatter, round to round: 0.15% in muzzle speed, 0.5% in drag, 0.3 mrad in elevation, 1 mrad in direction.</li>
             <li>RDX/TNT filling worth 1.1 times its weight in TNT, and 2,500 effective fragments per shell.</li>
             <li>The barrel elevates at 8° a second.</li>
           </ul>

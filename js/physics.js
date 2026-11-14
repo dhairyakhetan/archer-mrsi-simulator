@@ -252,11 +252,16 @@
       if (over === rising) hi = mid; else lo = mid;
     }
     let th = (lo + hi) / 2, psi = 0;
-    let r0 = fly(v0, th, psi, false);
+    const r0 = fly(v0, th, psi, false);
     psi -= Math.atan2(r0.sz, r0.sx);
-    for (let k = 0; k < 4; k++) {
+    return refine(v0, th, psi, R, 0);
+  }
+  // Newton steps on elevation and azimuth until the shell lands on (X, Z).
+  function refine(v0, th, psi, X, Z) {
+    let r0;
+    for (let k = 0; k < 5; k++) {
       r0 = fly(v0, th, psi, false);
-      const ex = r0.sx - R, ez = r0.sz;
+      const ex = r0.sx - X, ez = r0.sz - Z;
       if (Math.abs(ex) < 0.01 && Math.abs(ez) < 0.01) break;
       const d = 2e-4;
       const r1 = fly(v0, th + d, psi, false), r2 = fly(v0, th, psi + d, false);
@@ -289,11 +294,21 @@
     READY = true;
   }
 
+  // Aim points relative to the battery centre (x downrange, z right), one per round: an open sheaf
+  // that spreads the rounds over the position instead of putting them all in one hole.
+  const SHEAF = [
+    [[0, 0]],
+    [[-12, 0], [10, 0]],
+    [[-12, -16], [-12, 16], [10, 0]],
+    [[-12, -18], [-12, 18], [10, -18], [10, 18]],
+    [[-12, -18], [-12, 18], [10, -18], [10, 18], [0, 0]],
+    [[-12, -18], [-12, 0], [-12, 18], [10, -18], [10, 0], [10, 18]]
+  ];
   function randn() { return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()); }
   const SCATTER = { v: 0.0015, drag: 0.005, elev: 0.0003, az: 0.001 };   // ASSUMED 1-sigma round-to-round
 
   /* ---------- fire control ---------- */
-  // o: { R (m), rounds, cycle (s), mode 'mrsi'|'normal', scatter (bool),
+  // o: { R (m), rounds, cycle (s), mode 'mrsi'|'normal', sheaf 'open'|'point', scatter (bool),
   //      lat, bearing, wind, windFrom, coriolis (bool) }
   function plan(o) {
     calibrate();
@@ -344,10 +359,21 @@
       picks.sort(function (a, b) { return b.T - a.T; });
     }
 
-    const Tlong = picks[0].T;
+    // each round re-solved for its own aim point, then timed so all arrive together,
+    // never firing sooner than one loader cycle after the last
+    const aims = o.sheaf === 'point' ? null : SHEAF[picks.length - 1];
+    const sols = picks.map(function (c, i) {
+      const ax = R + (aims ? aims[i][0] : 0), az = aims ? aims[i][1] : 0;
+      const q = aims ? refine(c.v0, c.th, c.psi, ax, az) : { th: c.th, psi: c.psi };
+      return { th: q.th, psi: q.psi, ax: ax, az: az, T: aims ? fly(c.v0, q.th, q.psi, false).T : c.T };
+    });
+    const Tlong = Math.max.apply(null, sols.map(function (q) { return q.T; }));
+    let prevFire = -Infinity;
     const shells = picks.map(function (c, i) {
-      const fireAt = o.mode === 'normal' ? i * o.cycle : Tlong - c.T;
-      let v = c.v0, th = c.th, psi = c.psi, ds = 1;
+      const q = sols[i];
+      const fireAt = o.mode === 'normal' ? i * o.cycle : Math.max(Tlong - q.T, prevFire + o.cycle);
+      prevFire = fireAt;
+      let v = c.v0, th = q.th, psi = q.psi, ds = 1;
       if (o.scatter) {
         v *= 1 + SCATTER.v * randn(); ds = 1 + SCATTER.drag * randn();
         th += SCATTER.elev * randn(); psi += SCATTER.az * randn();
@@ -356,12 +382,12 @@
       atmos(0);
       return {
         i: i, zone: c.zone, full: Math.floor(c.zone), half: c.zone % 1 ? 1 : 0, branch: c.branch,
-        v0: c.v0, th: c.th, thDeg: deg(c.th), mils: c.th * 6400 / (2 * Math.PI), psi: c.psi, psiMils: c.psi * 6400 / (2 * Math.PI),
-        T: r.T, Tnom: c.T, apex: r.apex, vImp: r.vImp, machImp: r.vImp / C_SOUND, angImpDeg: deg(r.angImp),
+        v0: c.v0, th: q.th, thDeg: deg(q.th), mils: q.th * 6400 / (2 * Math.PI), psi: q.psi, psiMils: q.psi * 6400 / (2 * Math.PI),
+        T: r.T, Tnom: q.T, aimX: q.ax, aimZ: q.az, apex: r.apex, vImp: r.vImp, machImp: r.vImp / C_SOUND, angImpDeg: deg(r.angImp),
         keMuzzle: 0.5 * SHELL.mass * c.v0 * c.v0, keImpact: 0.5 * SHELL.mass * r.vImp * r.vImp,
         pts: new Float32Array(r.pts), n: r.pts.length / 4,
         fireAt: fireAt, impactAt: fireAt + r.T, impactX: r.sx, impactZ: r.sz,
-        missX: r.sx - R, missZ: r.sz, miss: Math.sqrt((r.sx - R) * (r.sx - R) + r.sz * r.sz)
+        missX: r.sx - q.ax, missZ: r.sz - q.az, miss: Math.hypot(r.sx - q.ax, r.sz - q.az)
       };
     });
     shells.forEach(function (s, i) { s.gap = i ? s.fireAt - shells[i - 1].fireAt : 0; });
@@ -376,7 +402,7 @@
     });
     return {
       ok: true, env: o, R: R, shells: shells, zones: zoneInfo, candidates: cands.length,
-      limited: limited, requested: o.rounds, chainMax: chainMax,
+      limited: limited, requested: o.rounds, chainMax: chainMax, sheaf: !!aims,
       firstImpact: first, lastImpact: last, spreadT: last - first, maxMiss: maxMiss,
       minGap: shells.length > 1 ? minGap : null, lastFire: lastFire, apex: apex,
       modulesUsed: { full: nFull, half: nHalf },

@@ -33,7 +33,7 @@
   function readOpts() {
     return {
       R: +$('range').value * 1000, rounds: +$('rounds').value, cycle: +$('cycle').value,
-      mode: document.querySelector('input[name=mode]:checked').value, scatter: $('scatter').checked,
+      mode: document.querySelector('input[name=mode]:checked').value, sheaf: document.querySelector('input[name=sheaf]:checked').value, scatter: $('scatter').checked,
       lat: +$('lat').value, bearing: +$('bearing').value, wind: +$('wind').value, windFrom: +$('windFrom').value,
       coriolis: $('coriolis').checked
     };
@@ -63,7 +63,7 @@
     S.fx = B.effects();
     const rel = B.rad(S.opt.windFrom - S.opt.bearing);
     S.wx = -S.opt.wind * Math.cos(rel); S.wz = -S.opt.wind * Math.sin(rel);
-    if (S.res.ok) S.res.tEnd = S.res.lastImpact + 14;
+    if (S.res.ok) S.res.tEnd = S.res.lastImpact + 3;           // the run stops 3 s after the last burst
     buildMission();
     fillPanels();
     resetMission(S.started);
@@ -74,7 +74,8 @@
   let renderer = null, scene, camera, sun, land, archer, site, puffTex, glowTex, labelGun, labelTgt;
   const lights = []; let lightNext = 0;
   const puffs = []; let puffNext = 0;
-  let debris = [], flashes = [], rings = [], decals = [], fires = [], shellObjs = [];
+  let debris = [], flashes = [], rings = [], decals = [], fires = [], clods = [], shellObjs = [];
+  let ejectaTex = null, craterTex = null, earthMat = null, clodGeo = null;
   const v1 = T ? new T.Vector3() : null, v2 = T ? new T.Vector3() : null, focus = T ? new T.Vector3() : null;
   const XAXIS = T ? new T.Vector3(1, 0, 0) : null;
   const V = {
@@ -143,11 +144,38 @@
       gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
       g.fillStyle = gr; g.fillRect(0, 0, n, n);
     });
-    for (let i = 0; i < 380; i++) {
+    for (let i = 0; i < 900; i++) {
       const sp = new T.Sprite(new T.SpriteMaterial({ map: puffTex, transparent: true, opacity: 0, depthWrite: false }));
       sp.visible = false; scene.add(sp);
       puffs.push({ sp: sp, live: false });
     }
+    // the ground after a burst: a scorched centre, rays of thrown soil and loose clods
+    ejectaTex = canvasTex(256, function (g, n) {
+      const c = n / 2;
+      const gr = g.createRadialGradient(c, c, 0, c, c, c * 0.45);
+      gr.addColorStop(0, 'rgba(16,12,9,0.95)'); gr.addColorStop(0.6, 'rgba(28,22,16,0.7)'); gr.addColorStop(1, 'rgba(40,31,21,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, n, n);
+      for (let i = 0; i < 80; i++) {
+        const a = Math.random() * 6.283, L = c * (0.45 + Math.random() * 0.53), w = 2 + Math.random() * 8;
+        g.save(); g.translate(c, c); g.rotate(a);
+        const lg = g.createLinearGradient(0, 0, L, 0);
+        lg.addColorStop(0, 'rgba(42,32,21,0.75)'); lg.addColorStop(1, 'rgba(58,45,30,0)');
+        g.fillStyle = lg; g.beginPath(); g.moveTo(c * 0.12, -w / 2); g.lineTo(L, 0); g.lineTo(c * 0.12, w / 2); g.fill(); g.restore();
+      }
+      for (let i = 0; i < 320; i++) {
+        const a = Math.random() * 6.283, d = c * (0.2 + Math.pow(Math.random(), 0.7) * 0.78);
+        g.fillStyle = 'rgba(36,27,18,' + (0.4 + Math.random() * 0.5).toFixed(2) + ')';
+        g.beginPath(); g.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, 0.6 + Math.random() * 2.4, 0, 6.283); g.fill();
+      }
+    });
+    craterTex = canvasTex(128, function (g, n) {
+      const c = n / 2, gr = g.createRadialGradient(c, c, 0, c, c, c);
+      gr.addColorStop(0, '#0d0a07'); gr.addColorStop(0.7, '#241b13'); gr.addColorStop(1, '#3a2d1f');
+      g.fillStyle = gr; g.fillRect(0, 0, n, n);
+      for (let i = 0; i < 500; i++) { g.fillStyle = 'rgba(' + (Math.random() < 0.5 ? '70,55,38' : '12,9,6') + ',0.35)'; g.fillRect(Math.random() * n, Math.random() * n, 2, 2); }
+    });
+    earthMat = new T.MeshStandardMaterial({ color: 0x4a3a28, roughness: 1, flatShading: true });
+    clodGeo = new T.DodecahedronGeometry(1, 0);
     labelGun = label('Archer'); labelTgt = label('Target'); scene.add(labelGun, labelTgt);
     resize3D();
     return true;
@@ -265,17 +293,66 @@
     m.rotation.x = -Math.PI / 2; m.rotation.z = Math.random() * 6; m.position.set(x, 0.14 + decals.length * 0.004, z); m.scale.set(radius, radius * rnd(0.8, 1), 1);
     scene.add(m); decals.push(m);
   }
-  function spawnDebris(x, z, n, speed) {
+  function spawnDebris(x, z, n, speed, o) {
+    o = o || {};
     const pos = new Float32Array(n * 3), vel = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
-      const phi = Math.random() * Math.PI * 2, ct = 0.3 + 0.7 * Math.random(), st = Math.sqrt(1 - ct * ct), v = speed * (0.2 + 0.8 * Math.pow(Math.random(), 1.6));
-      pos[i * 3] = x + rnd(-1, 1); pos[i * 3 + 1] = 0.3; pos[i * 3 + 2] = z + rnd(-1, 1);
+      const phi = Math.random() * Math.PI * 2, ct = (o.flat ? 0.1 : 0.3) + 0.7 * Math.random(), st = Math.sqrt(1 - ct * ct), v = speed * (0.2 + 0.8 * Math.pow(Math.random(), 1.6));
+      pos[i * 3] = x + rnd(-1, 1); pos[i * 3 + 1] = o.y0 || 0.3; pos[i * 3 + 2] = z + rnd(-1, 1);
       vel[i * 3] = Math.cos(phi) * st * v; vel[i * 3 + 1] = ct * v; vel[i * 3 + 2] = Math.sin(phi) * st * v;
     }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3));
-    const pts = new T.Points(g, new T.PointsMaterial({ color: 0x2b2219, size: 0.55, sizeAttenuation: true, transparent: true, depthWrite: false, map: glowTex, alphaTest: 0.25 }));
+    const pts = new T.Points(g, new T.PointsMaterial({ color: o.color || 0x2b2219, size: o.size || 0.55, sizeAttenuation: true, transparent: true, depthWrite: false, map: glowTex,
+      alphaTest: o.add ? 0 : 0.25, blending: o.add ? T.AdditiveBlending : T.NormalBlending, fog: !o.add }));
     pts.frustumCulled = false; scene.add(pts);
-    debris.push({ pts: pts, pos: pos, vel: vel, n: n, age: 0, life: 8 });
+    debris.push({ pts: pts, pos: pos, vel: vel, n: n, age: 0, life: o.life || 8 });
+  }
+
+  function crater(x, z) {
+    const fx = S.fx, c = Math.max(1.1, fx.craterDiameter / 2 * 1.15), spin = Math.random() * 6.283;
+    const ej = new T.Mesh(new T.CircleGeometry(Math.max(6, fx.fireballRadius * 2.4), 40),
+      new T.MeshLambertMaterial({ map: ejectaTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 }));
+    ej.rotation.x = -Math.PI / 2; ej.rotation.z = spin; ej.position.set(x, 0.06 + decals.length * 0.002, z); ej.receiveShadow = true;
+    const prof = [[0.5, 0.03], [0.72, 0.18], [0.92, 0.34], [1.08, 0.3], [1.3, 0.16], [1.75, 0.02]].map(function (p) { return new T.Vector2(p[0] * c, p[1] * c * 0.9); });
+    const rimG = new T.LatheGeometry(prof, 22), rp = rimG.attributes.position;
+    for (let i = 0; i < rp.count; i++) if (rp.getY(i) > 0.05) rp.setY(i, rp.getY(i) * (0.75 + Math.random() * 0.5));   // a ragged lip
+    rimG.computeVertexNormals();
+    const rim = new T.Mesh(rimG, earthMat); rim.position.set(x, 0, z); rim.rotation.y = spin; rim.castShadow = true; rim.receiveShadow = true;
+    const pit = new T.Mesh(new T.CircleGeometry(0.62 * c, 20), new T.MeshLambertMaterial({ map: craterTex, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -24 }));
+    pit.rotation.x = -Math.PI / 2; pit.position.set(x, 0.07, z);
+    scene.add(ej, rim, pit); decals.push(ej, rim, pit);
+  }
+  function throwClods(x, z, n) {
+    const m = new T.InstancedMesh(clodGeo, earthMat, n), list = [];
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.283, up = rnd(0.5, 1.35), sp = rnd(7, 24);
+      list.push({ p: [x + rnd(-1, 1), 0.5, z + rnd(-1, 1)], v: [Math.cos(a) * Math.cos(up) * sp, Math.sin(up) * sp, Math.sin(a) * Math.cos(up) * sp],
+        r: [rnd(0, 6), rnd(0, 6), rnd(0, 6)], w: [rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)], s: rnd(0.12, 0.42), rest: false });
+    }
+    m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m);
+    clods.push({ m: m, list: list, settled: false }); decals.push(m);
+  }
+  function updateClods(dt) {
+    const d = new T.Object3D();
+    clods.forEach(function (c) {
+      if (c.settled) return;
+      let moving = 0;
+      c.list.forEach(function (k, i) {
+        if (!k.rest) {
+          moving++;
+          k.v[1] -= 9.81 * dt; k.p[0] += k.v[0] * dt; k.p[1] += k.v[1] * dt; k.p[2] += k.v[2] * dt;
+          k.r[0] += k.w[0] * dt; k.r[1] += k.w[1] * dt; k.r[2] += k.w[2] * dt;
+          if (k.p[1] <= k.s * 0.4) {                  // lands, bounces once if it is going fast, then stays
+            k.p[1] = k.s * 0.4;
+            if (Math.abs(k.v[1]) > 6) { k.v[1] *= -0.25; k.v[0] *= 0.4; k.v[2] *= 0.4; } else k.rest = true;
+          }
+        }
+        d.position.set(k.p[0], k.p[1], k.p[2]); d.rotation.set(k.r[0], k.r[1], k.r[2]); d.scale.set(k.s, k.s * 0.7, k.s * 0.85);
+        d.updateMatrix(); c.m.setMatrixAt(i, d.matrix);
+      });
+      c.m.instanceMatrix.needsUpdate = true;
+      if (!moving) c.settled = true;
+    });
   }
 
   function fireFx(s, i) {
@@ -305,24 +382,31 @@
 
   function impact(s, i, live) {
     const x = s.impactX, z = s.impactZ, fx = S.fx, r = S.res;
-    if (renderer) {
-      decal(x, z, fx.fireballRadius * 1.5, 0x17130e, 0.55);
-      decal(x, z, fx.craterDiameter / 2, 0x080705, 0.8);
-    }
+    const crowd = r.shells.filter(function (q) { return Math.abs(q.impactAt - s.impactAt) < 0.6; }).length, q = crowd > 3 ? 0.65 : 1;
+    const N = function (n) { return Math.max(1, Math.round(n * q)); };
+    if (renderer) crater(x, z);
     if (live) {
       S.sounds.push({ type: 'explosion', x: x, y: 1, z: z, t0: s.impactAt });
       if (renderer) {
-        flash(x, fx.fireballRadius * 0.55, z, fx.fireballRadius, 0.45);
-        pulse(x, 5, z, 2.6, 0.35, 220);
+        const R0 = fx.fireballRadius;
+        flash(x, R0 * 0.55, z, R0, 0.45);
+        pulse(x, 5, z, 2.8, 0.4, 240);
         const rg = new T.Mesh(new T.RingGeometry(0.93, 1, 72), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: T.DoubleSide, depthWrite: false }));
         rg.rotation.x = -Math.PI / 2; rg.position.set(x, 0.25, z); scene.add(rg);
-        rings.push({ m: rg, r: fx.fireballRadius });
-        spawnDebris(x, z, 260, 52);
-        for (let k = 0; k < 5; k++) puff({ x: x + rnd(-1.5, 1.5), y: rnd(1, 3), z: z + rnd(-1.5, 1.5), vy: rnd(4, 9), drag: 2, life: rnd(0.35, 0.6), s0: 3, s1: rnd(6, 9), op: 0.9, color: 0xff9a3c, add: true });
-        for (let k = 0; k < 11; k++) puff({ x: x + rnd(-1.5, 1.5), y: rnd(0.8, 3), z: z + rnd(-1.5, 1.5), vx: rnd(-3, 3), vy: rnd(9, 24), vz: rnd(-3, 3), drag: 0.95, rise: 1.3, life: rnd(10, 17), s0: 3.5, s1: rnd(12, 19), op: 0.78, color: 0x39332b });
-        for (let k = 0; k < 13; k++) {
-          const a = k / 13 * Math.PI * 2 + rnd(-0.2, 0.2), v = rnd(9, 17);
-          puff({ x: x + Math.cos(a) * 2, y: 0.9, z: z + Math.sin(a) * 2, vx: Math.cos(a) * v, vy: rnd(1, 3), vz: Math.sin(a) * v, drag: 1.3, rise: 0.3, life: rnd(6, 10), s0: 3, s1: rnd(9, 14), op: 0.4, color: 0x8b7b62 });
+        rings.push({ m: rg, r: R0 });
+        spawnDebris(x, z, N(220), 52);                                                   // soil and stones
+        spawnDebris(x, z, N(80), 85, { color: 0xffc070, size: 0.32, add: true, life: 0.9, y0: 1, flat: true });   // sparks
+        throwClods(x, z, N(28));
+        puff({ x: x, y: 2, z: z, life: 0.18, s0: 4, s1: 10, op: 1, color: 0xfff1cc, add: true });                  // white-hot core
+        for (let k = 0; k < N(9); k++) puff({ x: x + rnd(-1.5, 1.5), y: rnd(1, 3.5), z: z + rnd(-1.5, 1.5), vx: rnd(-7, 7), vy: rnd(3, 11), vz: rnd(-7, 7), drag: 2.4, life: rnd(0.35, 0.8), s0: 3, s1: rnd(7, 12), op: 0.95, color: k % 3 ? 0xff9a3c : 0xffc46b, add: true });
+        for (let k = 0; k < N(16); k++) {                                                // earth thrown up in columns that fall back
+          const a = rnd(0, 6.283), sp = rnd(0, 9);
+          puff({ x: x + Math.cos(a), y: 1.5, z: z + Math.sin(a), vx: Math.cos(a) * sp, vy: rnd(16, 36), vz: Math.sin(a) * sp, drag: 0.55, rise: -8, life: rnd(2.6, 4.2), s0: 1.8, s1: rnd(5, 8), op: 0.9, color: k % 2 ? 0x3a2e22 : 0x2c241b });
+        }
+        for (let k = 0; k < N(12); k++) puff({ x: x + rnd(-1.5, 1.5), y: rnd(1, 3), z: z + rnd(-1.5, 1.5), vx: rnd(-3, 3), vy: rnd(9, 24), vz: rnd(-3, 3), drag: 0.95, rise: 1.3, life: rnd(11, 18), s0: 3.5, s1: rnd(13, 20), op: 0.75, color: 0x3a342c });
+        for (let k = 0; k < N(18); k++) {                                                // dust skirt along the ground
+          const a = k / 18 * Math.PI * 2 + rnd(-0.2, 0.2), v = rnd(10, 19);
+          puff({ x: x + Math.cos(a) * 2, y: 0.9, z: z + Math.sin(a) * 2, vx: Math.cos(a) * v, vy: rnd(1, 3), vz: Math.sin(a) * v, drag: 1.3, rise: 0.3, life: rnd(6, 11), s0: 3, s1: rnd(9, 15), op: 0.42, color: 0x8b7b62 });
         }
       }
     }
@@ -388,10 +472,12 @@
       if (L.age >= L.dur) { L.l.intensity = 0; return; }
       L.age += dt; L.l.intensity = L.peak * Math.pow(Math.max(0, 1 - L.age / L.dur), 2);
     });
+    updateClods(dt);
     fires.forEach(function (f) {
       f.acc += dt;
-      while (f.acc > 0.2) {
-        f.acc -= 0.2;
+      const every = f.big ? 0.1 : 0.2;
+      while (f.acc > every) {
+        f.acc -= every;
         puff({ x: f.x + rnd(-1.5, 1.5), y: 1.5, z: f.z + rnd(-1, 1), vy: rnd(2, 4), drag: 0.4, rise: 1.2, life: rnd(6, 10), s0: 2, s1: rnd(7, 11), op: 0.55, color: 0x1c1a18 });
         puff({ x: f.x + rnd(-1.2, 1.2), y: 1.6, z: f.z + rnd(-0.8, 0.8), vy: rnd(2, 5), drag: 1, life: rnd(0.4, 0.8), s0: 1.6, s1: 3.2, op: 0.8, color: 0xff8a2a, add: true });
       }
@@ -400,6 +486,7 @@
   function clearEffects() {
     if (!renderer) return;
     puffs.forEach(function (p) { p.live = false; p.sp.visible = false; });
+    clods = [];
     debris.forEach(function (d) { scene.remove(d.pts); d.pts.geometry.dispose(); d.pts.material.dispose(); });
     flashes.forEach(function (f) { scene.remove(f.core, f.halo); f.core.material.dispose(); f.halo.material.dispose(); });
     rings.forEach(function (f) { scene.remove(f.m); f.m.geometry.dispose(); f.m.material.dispose(); });
@@ -539,7 +626,7 @@
     });
     S.nAir = nAir;
 
-    updateEffects(dtSim);
+    updateEffects(dtSim || (t >= r.tEnd ? dtReal : 0));
 
     // camera
     const view = pickView(), sel = S.viewMode === 'auto' ? 0 : Math.min(S.sel, r.shells.length - 1);
@@ -550,7 +637,7 @@
     const v = V[view];
     let dist = v.dist, el = v.el, az = v.az, mode = '';
     if (view === 'gun') { focus.set(2.2, 4.6, 0); if (S.viewMode === 'auto') az += 10 * Math.sin((t - TSTART) / 14); }
-    else if (view === 'target') focus.set(r.R + 6, 6, 6);
+    else if (view === 'target') focus.set(r.R + 6, 5, 2);
     else if (view === 'arc') {
       focus.set(r.R / 2, r.apex * 0.42, 0);
       dist = v.dist * 1.06 * Math.max(0.6 * r.R / Math.tan(B.rad(v.fov) / 2 * camera.aspect), 0.66 * r.apex / Math.tan(B.rad(v.fov) / 2));
@@ -575,8 +662,8 @@
     }
     setCaption(S.viewMode === 'auto' && S.started ? guidedCaption(view) : '');
     land.update(camera);
-    const sf = view === 'target' ? r.R + 9 : 0;
-    sun.target.position.set(sf, 0, view === 'target' ? 9 : 0); sun.position.copy(sun.target.position).addScaledVector(window.Scenery.SUN, 400); sun.target.updateMatrixWorld();
+    const sf = view === 'target' ? r.R + 8 : 0;
+    sun.target.position.set(sf, 0, view === 'target' ? 2 : 0); sun.position.copy(sun.target.position).addScaledVector(window.Scenery.SUN, 400); sun.target.updateMatrixWorld();
 
     // markers that only make sense from far away
     const far = view === 'arc';
@@ -615,7 +702,9 @@
   function setHudLine(h) { if (h !== hudHtml) { hudHtml = h; $('hudLine').innerHTML = h; } }
   function updateHud() {
     const r = S.res, t = S.t;
-    $('hudClock').textContent = (t < 0 ? 'T− ' : 'T+ ') + Math.abs(t).toFixed(1) + ' s';
+    const done = !!(r && r.ok && t >= r.lastImpact), tc = done ? r.lastImpact : t;
+    $('hudClock').textContent = (tc < 0 ? 'T− ' : 'T+ ') + Math.abs(tc).toFixed(1) + ' s';
+    $('hudClock').classList.toggle('final', done);
     if (!r || !r.ok) { setHudLine(r ? r.reason : ''); $('hudSub').textContent = ''; $('loadbar').style.visibility = 'hidden'; $('telemetry').textContent = ''; return; }
     const sh = r.shells, n = sh.length;
     let j = -1;
@@ -628,7 +717,7 @@
     } else {
       const air = sh.filter(function (s) { return t < s.impactAt; }).length;
       setHudLine(air ? 'All ' + n + ' rounds fired · ' + air + ' in the air' : 'Fire mission complete');
-      $('hudSub').textContent = air ? 'Impact in ' + (r.firstImpact - t).toFixed(1) + ' s' : n + ' rounds on target';
+      $('hudSub').textContent = air ? 'Impact in ' + (r.firstImpact - t).toFixed(1) + ' s' : n + (n === 1 ? ' round' : ' rounds') + ' on target, ' + r.lastImpact.toFixed(1) + ' s after the first shot';
       $('loadbar').style.visibility = 'hidden';
     }
     $('hudSpeed').textContent = '×' + S.factor.toFixed(1) + (S.viewMode === 'auto' ? ' · guided: ' + S.view + ' view' : '');
@@ -794,7 +883,7 @@
     const a = sh[0], z = sh[n - 1], km = (r.R / 1000).toFixed(1);
     if (o.mode === 'mrsi') {
       $('sumLine').textContent = n + (n === 1 ? ' round' : ' rounds') + ' at ' + km + ' km. The first is lobbed at ' + a.thDeg.toFixed(1) + '° and flies for ' + a.T.toFixed(0) +
-        ' s; the last leaves at ' + z.thDeg.toFixed(1) + '° and takes ' + z.T.toFixed(0) + ' s. They land together ' + r.firstImpact.toFixed(0) + ' s after the first shot.';
+        ' s; the last leaves at ' + z.thDeg.toFixed(1) + '° and takes ' + z.T.toFixed(0) + ' s. They land together ' + r.firstImpact.toFixed(0) + ' s after the first shot' + (r.sheaf && n > 1 ? ', each on its own aim point across the battery.' : '.');
     } else {
       $('sumLine').textContent = n + ' rounds at ' + km + ' km, all with charge ' + zoneLabel(a.zone) + ' at ' + a.thDeg.toFixed(1) + '°. Each lands ' + o.cycle.toFixed(1) + ' s after the one before.';
     }
@@ -818,7 +907,7 @@
     h += check(pTop <= B.CHARGE.pTop * 1.001, 'Chamber pressure is safe', 'The biggest charge used (' + zoneLabel(topZone) + ') peaks at about ' + (pTop / 1e6).toFixed(0) + ' MPa in the model.');
     if (o.mode === 'mrsi') {
       h += check(!r.limited, r.chainMax + (r.chainMax === 1 ? ' round' : ' rounds') + ' can arrive together at this range', 'Out of ' + r.candidates + ' charge and angle combinations that reach ' + km + ' km. BAE quotes ' + OF.mrsiText + '.');
-      if (n > 1) h += check(true, 'Arrival spread', o.scatter ? 'With scatter: ' + r.spreadT.toFixed(2) + ' s between first and last, widest miss ' + r.maxMiss.toFixed(0) + ' m.' : 'Without scatter the rounds land within ' + r.spreadT.toFixed(3) + ' s and ' + r.maxMiss.toFixed(2) + ' m: the solver is exact.');
+      if (n > 1) h += check(true, 'Arrival spread', o.scatter ? 'With scatter: ' + r.spreadT.toFixed(2) + ' s between first and last, widest miss ' + r.maxMiss.toFixed(0) + ' m from its aim point.' : 'Without scatter the rounds land within ' + r.spreadT.toFixed(3) + ' s and ' + r.maxMiss.toFixed(2) + ' m of their aim points: the solver is exact.');
       const slack = r.firstImpact - r.lastFire;
       h += check(slack >= OF.outOfAction, 'Shoot and scoot', 'The last round leaves ' + slack.toFixed(0) + ' s before anything lands. The Archer needs about ' + OF.outOfAction + ' s to pack up, so it can be moving ' + (slack >= OF.outOfAction ? 'before' : 'soon after') + ' the first impact.');
     }
@@ -915,7 +1004,7 @@
   }
   ['range', 'rounds', 'bearing', 'lat', 'wind', 'windFrom'].forEach(function (id) { $(id).addEventListener('input', function () { labels(); schedule(); }); });
   ['cycle', 'scatter', 'coriolis'].forEach(function (id) { $(id).addEventListener('change', function () { labels(); schedule(0); }); });
-  document.querySelectorAll('input[name=mode]').forEach(function (el) { el.addEventListener('change', function () { schedule(0); }); });
+  document.querySelectorAll('input[name=mode], input[name=sheaf]').forEach(function (el) { el.addEventListener('change', function () { schedule(0); }); });
   $('reroll').addEventListener('click', function () { schedule(0); });
   $('speed').addEventListener('change', function () { S.speed = $('speed').value; });
   $('startBtn').addEventListener('click', function () { begin(true); });
@@ -1012,7 +1101,8 @@
   if (Q.has('km')) $('range').value = Q.get('km');
   if (Q.has('rounds')) $('rounds').value = Q.get('rounds');
   if (Q.get('mode') === 'normal') document.querySelector('input[value=normal]').checked = true;
-  if (Q.has('scatter')) $('scatter').checked = true;
+  if (Q.has('scatter')) $('scatter').checked = Q.get('scatter') !== '0';
+  if (Q.get('aim') === 'point') document.querySelector('input[value=point]').checked = true;
   labels();
   $('rampKey').innerHTML = COLORS.map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('');
   if (!has3D || !init3D()) { $('no3d').hidden = false; document.querySelector('.vp-right').style.display = 'none'; }

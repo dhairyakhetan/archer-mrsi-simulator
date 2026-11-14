@@ -33,7 +33,7 @@ node -e "const B=require('./js/physics.js');console.log(B.plan({R:15000,rounds:6
 
 1. **Charges.** A lumped-parameter interior-ballistics model gives the muzzle speed for each of the 11 charges (1 to 6 modules in half steps). It is fitted to 945 m/s and 360 MPa at the top charge.
 2. **Flight.** A 3-D point-mass trajectory with the ICAO standard atmosphere, the G7 drag curve, inverse-square gravity over a round Earth, Coriolis force and wind. The drag is scaled so the top charge reaches BAE's 30 km.
-3. **Fire control.** For each charge the solver finds the low and high barrel angles that hit the target. It then keeps the largest set whose flight times are at least one loader cycle apart, and fires the longest-flying round first.
+3. **Fire control.** For each charge the solver finds the low and high barrel angles that hit the target. It then keeps the largest set whose flight times are at least one loader cycle apart, re-aims each round at its own point across the battery, and fires the longest-flying round first so all arrive together.
 4. **Target.** Blast pressure from the Kinney-Graham equation, fragment speed from the Gurney equation, and a simple expected-fragment-hits model for damage.
 5. **Sound.** Each sound reaches the camera after distance ÷ 340 m/s and is quieter and duller with distance.
 
@@ -60,7 +60,7 @@ Assumed values (module mass, chamber volume, top-charge speed and pressure, scat
 
 - `?t=60` starts at 60 s into the mission, `&pause=1` holds it there
 - `&view=gun|shell|arc|target` picks the camera, `&round=3` the round the shell camera follows
-- `&km=20`, `&rounds=4`, `&mode=normal`, `&scatter=1` set the mission
+- `&km=20`, `&rounds=4`, `&mode=normal`, `&aim=point`, `&scatter=0` set the mission
 - `window.archerSim.advance(seconds)` in the console steps the simulation at a fixed rate
 
 ## Accuracy
