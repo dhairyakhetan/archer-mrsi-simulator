@@ -134,10 +134,39 @@
           'col = mix(col, water, lakeAmt);',
           'diffuseColor.rgb *= col;'
         ].join('\n'))
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.12, lakeAmt);');
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.12, lakeAmt);')
+        // fog from the true distance to each pixel: the plane is two huge triangles, so a per-vertex
+        // fog distance interpolated across them is wrong near the camera at some angles
+        .replace('#include <fog_fragment>', [
+          '#ifdef USE_FOG',
+          '  float fogD = length(vWPos - cameraPosition);',
+          '  #ifdef FOG_EXP2',
+          '    float fogF = 1.0 - exp(-fogDensity * fogDensity * fogD * fogD);',
+          '  #else',
+          '    float fogF = smoothstep(fogNear, fogFar, fogD);',
+          '  #endif',
+          '  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogF);',
+          '#endif'
+        ].join('\n'));
     };
-    const g = new T.Mesh(new T.PlaneGeometry(600000, 600000), mat);
-    g.rotation.x = -Math.PI / 2; g.receiveShadow = true;
+    // Rings that grow geometrically from 0.5 m to 300 km, re-centred under the camera every frame: small
+    // triangles where the camera is, so positions and fog are interpolated accurately up close.
+    const segs = 96, rings = 72, pos = [0, 0, 0], idx = [];
+    for (let j = 1; j <= rings; j++) {
+      const rad = 0.5 * Math.pow(600000, (j - 1) / (rings - 1));
+      for (let i = 0; i < segs; i++) { const a = i / segs * Math.PI * 2; pos.push(Math.cos(a) * rad, 0, Math.sin(a) * rad); }
+    }
+    for (let i = 0; i < segs; i++) idx.push(0, 1 + (i + 1) % segs, 1 + i);
+    for (let j = 0; j < rings - 1; j++) for (let i = 0; i < segs; i++) {
+      const a = 1 + j * segs + i, b = 1 + j * segs + (i + 1) % segs, c = a + segs, d = b + segs;
+      idx.push(a, b, c, b, d, c);
+    }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new T.Float32BufferAttribute(new Float32Array(pos.length).map(function (v, i) { return i % 3 === 1 ? 1 : 0; }), 3));
+    geo.setIndex(idx);
+    const g = new T.Mesh(geo, mat);
+    g.receiveShadow = true; g.frustumCulled = false;
     return g;
   }
 
@@ -363,7 +392,8 @@
     scene.background = HAZE;
     scene.fog = new T.FogExp2(HAZE, 1 / 46000);
     const sky = skyDome(); scene.add(sky);
-    scene.add(ground(uniforms));
+    const groundMesh = ground(uniforms);
+    scene.add(groundMesh);
     scene.add(fells());
 
     // the gun's road: in from behind, through the firing position, out across the meadow and into the trees
@@ -389,6 +419,7 @@
     regions.push(gunTrees);
     function update(camera) {
       sky.position.copy(camera.position);
+      groundMesh.position.set(camera.position.x, 0, camera.position.z);
       camera.updateMatrixWorld(); pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pv);
       [gunTrees, tgtGroup].forEach(function (g) {
         if (!g) return;
