@@ -216,65 +216,198 @@
     return { group: g, spin: spin };
   }
 
-  /* ---------- target: a towed-gun battery position ---------- */
+  /* ---------- target: a towed-gun battery position ----------
+     Generic equipment of the other side, in a darker, worn olive. Parts are tagged so a wreck
+     can lose its tyres, tarps, nets and glass, and a damaged one can scorch. */
+  const E = {
+    body: std(0x4a4f35, 0.8, 0.1), body2: std(0x3d422c, 0.84, 0.1), cab: std(0x50553a, 0.78, 0.12),
+    tarp: std(0x6b664a, 0.96, 0), tarp2: std(0x5d5940, 0.96, 0), tank: std(0x545a3d, 0.55, 0.3),
+    metal: std(0x2f312b, 0.55, 0.55), barrel: std(0x3f4430, 0.6, 0.35), earth: std(0x5b4d37, 1, 0),
+    crate: std(0x5a5434, 0.9, 0), crate2: std(0x4a452b, 0.9, 0), brass: std(0x9a8443, 0.4, 0.75),
+    cloth: std(0x5f6143, 0.97, 0), cloth2: std(0x4c4f37, 0.97, 0), canister: std(0x3d4a35, 0.6, 0.3),
+    burnt: std(0x161412, 1, 0), burnt2: std(0x221b16, 1, 0.1), rust: std(0x2c2019, 0.95, 0.2)
+  };
+  function tag(o, part) { o.userData.part = part; return o; }
+
+  let netTex = null;
+  function netMaterial() {
+    if (!netTex) {
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      const g = c.getContext('2d'), r = rng(9), cols = ['#4b5233', '#5d6140', '#6d6847', '#3f4530', '#55583a'];
+      for (let i = 0; i < 2600; i++) {                      // garnish: leaf-shaped scraps tied to the mesh
+        const x = r() * 256, y = r() * 256, w = 3 + r() * 9, h = 2 + r() * 5;
+        g.save(); g.translate(x, y); g.rotate(r() * 6.28); g.fillStyle = cols[(r() * cols.length) | 0];
+        g.beginPath(); g.ellipse(0, 0, w, h, 0, 0, 6.28); g.fill(); g.restore();
+      }
+      g.globalCompositeOperation = 'destination-out';         // holes, so light falls through in spots
+      for (let i = 0; i < 260; i++) { g.beginPath(); g.arc(r() * 256, r() * 256, 2 + r() * 6, 0, 6.28); g.fill(); }
+      netTex = new T.CanvasTexture(c); netTex.wrapS = netTex.wrapT = T.RepeatWrapping; netTex.repeat.set(2, 2);
+    }
+    return new T.MeshStandardMaterial({ map: netTex, alphaTest: 0.5, side: T.DoubleSide, roughness: 1 });
+  }
+  // a net draped over poles: height falls off from each pole top
+  function camoNet(w, d, poles) {
+    const geo = new T.PlaneGeometry(w, d, 18, 18); geo.rotateX(-Math.PI / 2);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i);
+      let h = 0.25;
+      poles.forEach(function (q) { h = Math.max(h, q[2] - 0.32 * Math.hypot(x - q[0], z - q[1])); });
+      p.setY(i, h + Math.sin(x * 2.1) * Math.cos(z * 1.7) * 0.06);
+    }
+    geo.computeVertexNormals();
+    const mat = netMaterial(), net = tag(new T.Mesh(geo, mat), 'net');
+    net.customDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: mat.map, alphaTest: 0.5 });
+    const g = new T.Group(); g.add(net);
+    poles.forEach(function (q) { tag(cyl(0.04, 0.05, q[2], E.metal, q[0], q[2] / 2, q[1], g, 'y', 6), 'net'); });
+    return g;
+  }
+
+  function truckWheel(x, side, g) {
+    const w = new T.Group(); w.position.set(x, 0.56, side * 1.06); g.add(w);
+    if (!tireGeo) wheel(0, 1);
+    const t = tag(mesh(tireGeo, M.rubber, 0, 0, 0, w), 'tire'); t.scale.set(0.7, 0.7, 0.85);
+    cyl(0.3, 0.3, 0.42, E.body2, 0, 0, 0, w, 'z', 16);
+    cyl(0.12, 0.15, 0.08, E.metal, 0, 0, side * 0.22, w, 'z', 10);
+    return w;
+  }
+  // generic 6x6 army truck, about 7.6 m long; +X forward
   function truck(kind) {
-    const g = new T.Group();
-    box(6.4, 0.3, 0.9, M.dark, 0, 0.85, 0, g);
-    [[2.3, 1], [2.3, -1], [-1.3, 1], [-1.3, -1], [-2.5, 1], [-2.5, -1]].forEach(function (w) {
-      cyl(0.5, 0.5, 0.35, M.rubber, w[0], 0.5, w[1] * 1.05, g, 'z', 14);
+    const g = new T.Group(), body = new T.Group(); g.add(body);
+    box(6.8, 0.26, 0.92, M.dark, -0.3, 0.98, 0, body);                       // frame
+    [2.55, -1.35, -2.75].forEach(function (x) { truckWheel(x, 1, g); truckWheel(x, -1, g); });
+    [1, -1].forEach(function (s) {
+      box(1.1, 0.07, 0.62, E.body2, 2.55, 1.22, s * 1.06, body);             // front fender
+      box(2.6, 0.07, 0.62, E.body2, -2.05, 1.22, s * 1.06, body);            // rear fender
+      box(0.9, 0.42, 0.05, E.metal, 0.9, 1.25, s * 0.98, body);              // fuel tank / step box
     });
-    prism([[1.6, 1.0], [3.3, 1.0], [3.3, 1.9], [3.0, 2.6], [1.6, 2.6]], 2.3, M.enemy, g);
-    const w = box(0.05, 0.6, 1.9, M.glass, 3.17, 2.24, 0, g); w.rotation.z = 0.4;
+    // bonnet, grille, bumper, lamps
+    prism([[2.25, 1.1], [4.0, 1.1], [4.0, 1.78], [3.8, 1.98], [2.25, 2.04]], 1.9, E.cab, body);
+    box(0.05, 0.6, 1.3, E.metal, 4.02, 1.5, 0, body);
+    for (let i = 0; i < 6; i++) box(0.06, 0.03, 1.3, E.body2, 4.05, 1.27 + i * 0.09, 0, body);
+    box(0.24, 0.26, 2.4, E.body2, 4.12, 1.0, 0, body);
+    [1, -1].forEach(function (s) { tag(box(0.05, 0.12, 0.2, M.lamp, 4.04, 1.86, s * 0.78, body), 'glass'); });
+    // cab
+    prism([[0.55, 1.1], [2.3, 1.1], [2.3, 2.06], [2.12, 2.8], [0.55, 2.84]], 2.36, E.cab, body);
+    const ws = tag(box(0.05, 0.62, 2.0, M.glass, 2.22, 2.42, 0, body), 'glass'); ws.rotation.z = 0.24;
+    [1, -1].forEach(function (s) {
+      tag(box(0.85, 0.5, 0.05, M.glass, 1.6, 2.4, s * 1.19, body), 'glass');
+      box(0.04, 1.3, 0.04, E.body2, 1.0, 1.8, s * 1.19, body);              // door seam
+      box(0.05, 0.36, 0.2, M.dark, 2.42, 2.32, s * 1.42, body);              // mirror
+      box(0.4, 0.04, 0.04, M.dark, 2.32, 2.48, s * 1.3, body);
+    });
+    box(0.7, 0.08, 0.7, E.body2, 1.3, 2.88, 0, body);                        // roof hatch
+    // load
     if (kind === 'radar') {
-      box(4.2, 1.5, 2.4, M.enemy, -0.9, 1.75, 0, g);
-      cyl(0.08, 0.08, 1.2, M.dark, -0.9, 3.1, 0, g, 'y', 8);
-      const dish = cyl(1.3, 1.3, 0.12, M.grey, -0.9, 3.9, 0, g, 'x', 20); dish.rotation.z = 0.5; dish.scale.set(1, 1, 1.7);
+      box(3.9, 2.1, 2.36, E.body, -1.75, 2.21, 0, body);                     // equipment shelter
+      [1, -1].forEach(function (s) { box(0.6, 1.5, 0.03, E.body2, -2.6, 2.05, s * 1.19, body); });
+      for (let i = 0; i < 4; i++) box(0.5, 0.05, 0.03, M.dark, -0.7, 2.6 + i * 0.12, 1.19, body);
+      const mast = tag(new T.Group(), 'antenna'); mast.position.set(-1.6, 3.26, 0); body.add(mast);
+      cyl(0.32, 0.4, 0.3, E.metal, 0, 0.15, 0, mast, 'y', 14);
+      cyl(0.08, 0.1, 1.6, E.metal, 0, 1.05, 0, mast, 'y', 8);
+      const arr = new T.Group(); arr.position.set(0, 2.2, 0); arr.rotation.z = 0.28; mast.add(arr);
+      box(0.12, 1.6, 2.9, E.body2, 0, 0, 0, arr);
+      for (let i = 0; i < 7; i++) box(0.14, 1.5, 0.03, M.dark, 0.01, 0, -1.3 + i * 0.43, arr);
+      box(0.4, 0.3, 0.6, E.metal, -0.25, -0.5, 0, arr);
     } else if (kind === 'fuel') {
-      cyl(1.05, 1.05, 4.2, M.enemy, -0.9, 2.0, 0, g, 'x', 18);
-      box(4.3, 0.2, 2.2, M.dark, -0.9, 1.0, 0, g);
+      const tank = cyl(1.0, 1.0, 4.1, E.tank, -1.6, 2.15, 0, body, 'x', 22); tank.scale.set(1, 0.92, 1.12);
+      [0.45, -3.65].forEach(function (x) { const c = mesh(new T.SphereGeometry(1.0, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), E.tank, x, 2.15, 0, body); c.rotation.z = x > 0 ? -Math.PI / 2 : Math.PI / 2; c.scale.set(0.92, 0.22, 1.12); });
+      [-0.6, -1.6, -2.6].forEach(function (x) { cyl(0.22, 0.22, 0.16, E.metal, x, 3.08, 0, body, 'y', 12); });
+      box(4.0, 0.04, 0.4, M.dark, -1.6, 3.1, 0.55, body);                    // walkway
+      box(0.6, 0.9, 2.1, E.body2, -3.95, 1.55, 0, body);                     // pump cabinet
+      cyl(0.3, 0.3, 0.5, M.dark, -3.95, 1.4, 1.2, body, 'z', 12);            // hose reel
     } else {
-      box(4.2, 0.9, 2.4, M.enemy, -0.9, 1.45, 0, g);
-      prism([[-3.0, 1.9], [1.2, 1.9], [1.2, 2.6], [0.9, 2.9], [-2.7, 2.9], [-3.0, 2.6]], 2.4, M.tan, g);
+      box(4.2, 0.12, 2.4, E.body2, -1.55, 1.18, 0, body);                    // cargo bed
+      [1, -1].forEach(function (s) { box(4.2, 0.6, 0.06, E.body, -1.55, 1.54, s * 1.2, body); });
+      box(0.06, 0.6, 2.4, E.body, -3.62, 1.54, 0, body);
+      const sh = new T.Shape(); sh.moveTo(-1.18, 0); sh.lineTo(1.18, 0); sh.lineTo(1.18, 0.9); sh.quadraticCurveTo(1.18, 1.45, 0, 1.5); sh.quadraticCurveTo(-1.18, 1.45, -1.18, 0.9); sh.lineTo(-1.18, 0);
+      const tg = new T.ExtrudeGeometry(sh, { depth: 4.1, bevelEnabled: false }); tg.rotateY(Math.PI / 2); tg.translate(-3.6, 1.84, 0);
+      tag(mesh(tg, E.tarp, 0, 0, 0, body), 'tarp');
+      for (let i = 0; i < 4; i++) tag(box(0.05, 0.05, 2.38, E.tarp2, -3.1 + i * 1.05, 3.36, 0, body), 'tarp');
     }
     return g;
   }
+
+  // generic towed 152/155 mm gun on its firing platform, trails split; +X is the muzzle direction
   function towedGun() {
     const g = new T.Group();
+    cyl(1.05, 1.15, 0.14, E.metal, 0, 0.07, 0, g, 'y', 18);                 // firing platform
+    box(1.4, 0.5, 1.4, E.body, 0, 0.8, 0, g);                               // lower carriage
     [1, -1].forEach(function (s) {
-      cyl(0.55, 0.55, 0.3, M.rubber, 0, 0.55, s * 1.05, g, 'z', 14);
-      const tr = box(4.2, 0.2, 0.25, M.enemy, -2.0, 0.35, s * 0.85, g); tr.rotation.y = s * 0.3; tr.position.z = s * 1.3;
-      box(0.5, 0.25, 0.5, M.dark, -4.0, 0.12, s * 1.9, g);
+      const w = new T.Group(); w.position.set(0.25, 0.62, s * 1.18); g.add(w);
+      const t = tag(mesh(tireGeo || (wheel(0, 1), tireGeo), M.rubber, 0, 0, 0, w), 'tire'); t.scale.set(0.76, 0.76, 0.9);
+      cyl(0.32, 0.32, 0.46, E.body2, 0, 0, 0, w, 'z', 16);
+      const tr = new T.Group(); tr.position.set(-0.5, 0.62, s * 0.4); tr.rotation.y = -s * 0.42; tr.rotation.z = 0.1; g.add(tr);
+      box(4.5, 0.3, 0.3, E.body, -2.25, 0, 0, tr);                          // trail
+      box(0.1, 0.75, 0.95, E.metal, -4.45, -0.28, 0, tr);                    // spade, dug in
     });
-    box(1.4, 0.5, 1.6, M.enemy, 0, 0.9, 0, g);
-    box(0.08, 1.2, 1.9, M.enemy, 0.5, 1.5, 0, g);
-    const brl = new T.Group(); brl.position.set(0, 1.3, 0); brl.rotation.z = 0.5; g.add(brl);
-    cyl(0.09, 0.12, 5.2, M.enemy, 2.4, 0, 0, brl, 'x', 12);
-    cyl(0.15, 0.15, 0.5, M.enemy, 4.9, 0, 0, brl, 'x', 12);
-    box(1.6, 0.4, 0.4, M.dark, 0.3, 0, 0, brl);
-    return g;
-  }
-  function tent() {
-    const g = new T.Group();
-    prism([[-3, 0], [3, 0], [3, 1.3], [0, 2.9], [-3, 1.3]], 7, M.tan2, g);
-    box(0.1, 1.9, 1.2, M.dark, 0, 0.95, 3.52, g);
-    return g;
-  }
-  function crates() {
-    const g = new T.Group();
-    [[0, 0.3, 0], [1.3, 0.3, 0.1], [0.6, 0.9, 0], [-1.2, 0.3, 0.3], [0, 0.3, 1.0], [1.2, 0.3, 1.1], [0.6, 0.9, 1.0], [0.5, 1.5, 0.5]].forEach(function (p) {
-      box(1.2, 0.58, 0.8, M.wood, p[0], p[1], p[2], g);
+    const top = new T.Group(); top.position.set(0, 1.1, 0); g.add(top);
+    box(1.6, 0.35, 1.3, E.body2, -0.1, 0.12, 0, top);
+    const cradle = tag(new T.Group(), 'cradle'); cradle.position.set(0.15, 0.6, 0); cradle.rotation.z = 0.32; top.add(cradle);
+    cyl(0.18, 0.18, 1.7, E.barrel, 0.6, 0, 0, cradle, 'x', 14);               // jacket
+    cyl(0.12, 0.095, 4.4, E.barrel, 3.6, 0, 0, cradle, 'x', 14);              // tube
+    box(0.5, 0.3, 0.42, E.metal, 5.95, 0, 0, cradle);                        // muzzle brake
+    box(0.08, 0.34, 0.46, M.dark, 5.82, 0, 0, cradle); box(0.08, 0.34, 0.46, M.dark, 6.06, 0, 0, cradle);
+    box(0.62, 0.46, 0.46, E.metal, -0.45, 0, 0, cradle);                     // breech
+    [0.2, -0.2].forEach(function (z) { cyl(0.07, 0.07, 1.9, E.body2, 0.5, -0.24, z, cradle, 'x', 8); }); // recoil cylinders
+    [1, -1].forEach(function (s) {
+      const eq = cyl(0.07, 0.07, 1.2, E.body2, 0.2, 0.45, s * 0.55, top, 'x', 8); eq.rotation.z = -0.9;   // equilibrators
+      const sh = box(0.06, 1.15, 1.0, E.body, 0.85, 0.75, s * 0.68, top); sh.rotation.y = s * 0.18;     // shield
     });
+    box(0.06, 0.35, 2.2, E.body, 0.85, 0.05, 0, top);
+    box(0.25, 0.25, 0.2, M.dark, 0.1, 0.75, 0.5, top);                        // sight
     return g;
   }
-  function sandbags(r, a0, a1) {
-    const g = new T.Group(), n = Math.max(4, Math.round((a1 - a0) * r / 0.75));
-    for (let row = 0; row < 3; row++) {
-      for (let i = 0; i < n; i++) {
-        const a = a0 + (a1 - a0) * (i + (row % 2) * 0.5) / n;
-        const b = box(0.72, 0.26, 0.36, M.sand, Math.cos(a) * r, 0.13 + row * 0.25, Math.sin(a) * r, g);
-        b.rotation.y = -a + Math.PI / 2;
-      }
+  function emplacement() {
+    const g = new T.Group();
+    const berm = mesh(new T.TorusGeometry(5.6, 0.9, 6, 30, Math.PI * 1.2), E.earth, 0, 0, 0, g);
+    berm.rotation.x = Math.PI / 2; berm.rotation.z = Math.PI * 0.4; berm.scale.set(1, 1, 0.55);
+    for (let i = 0; i < 26; i++) {
+      const a = Math.PI * 0.4 + Math.PI * 1.2 * (i + 0.5) / 26;
+      const b = box(0.7, 0.24, 0.36, M.sand, Math.cos(a) * 5.6, 0.58, Math.sin(a) * 5.6, g); b.rotation.y = -a + Math.PI / 2;
     }
+    g.add(camoNet(13, 12, [[0, 0, 3.6], [-3.5, -2.5, 2.4], [-3.5, 2.5, 2.4], [3, 3, 2.2], [3, -3, 2.2]]));
+    // ready rounds by the gun
+    for (let i = 0; i < 5; i++) { const sh = shellProp(); sh.position.set(-2.5, 0.09, -2.4 + i * 0.22); sh.rotation.z = Math.PI / 2; g.add(sh); }
+    return g;
+  }
+  function shellProp() {
+    const g = new T.Group();
+    cyl(0.078, 0.078, 0.5, E.canister, 0, 0.25, 0, g, 'y', 10);
+    cyl(0.078, 0.02, 0.32, E.canister, 0, 0.66, 0, g, 'y', 10);
+    cyl(0.08, 0.08, 0.04, M.copper, 0, 0.08, 0, g, 'y', 10);
+    return g;
+  }
+  function commandPost() {
+    const g = new T.Group();
+    const cloth = tag(new T.Group(), 'cloth'); g.add(cloth);
+    box(6.2, 1.8, 4.4, E.cloth, 0, 0.9, 0, cloth);                                       // walls
+    prism([[-3.25, 1.75], [3.25, 1.75], [0, 3.0]], 4.6, E.cloth2, cloth).rotation.y = Math.PI / 2;
+    tag(box(0.05, 1.5, 1.1, M.dark, 3.11, 0.75, 0.6, cloth), 'cloth');                   // door
+    [-1.5, 0, 1.5].forEach(function (z) { box(0.04, 0.4, 0.7, M.glass, -3.11, 1.3, z, cloth); });
+    tag(cyl(0.035, 0.05, 9, E.metal, 4.6, 4.5, -2.6, g, 'y', 6), 'wire');
+    const lines = new T.BufferGeometry().setFromPoints([
+      new T.Vector3(4.6, 8.6, -2.6), new T.Vector3(7.2, 0, -2.6), new T.Vector3(4.6, 8.6, -2.6), new T.Vector3(2.4, 0, -4.0),
+      new T.Vector3(4.6, 8.6, -2.6), new T.Vector3(4.2, 0, 0.2)]);
+    g.add(tag(new T.LineSegments(lines, new T.LineBasicMaterial({ color: 0x2b2b26 })), 'wire'));
+    const gen = new T.Group(); gen.position.set(-4.4, 0, 2.2); g.add(gen);           // generator on skids
+    box(1.6, 0.9, 0.9, E.body, 0, 0.6, 0, gen); box(1.8, 0.1, 0.1, M.dark, 0, 0.1, 0.35, gen); box(1.8, 0.1, 0.1, M.dark, 0, 0.1, -0.35, gen);
+    cyl(0.05, 0.05, 0.5, M.dark, 0.6, 1.25, 0.2, gen, 'y', 6);
+    g.add(camoNet(10, 8, [[0, 0, 3.6], [-3.6, 0, 3.0], [3.6, 0, 3.0]]));
+    return g;
+  }
+  function ammoStack() {
+    const g = new T.Group(), r = rng(3);
+    [[-1.4, -0.6], [0, -0.6], [1.4, -0.6], [-0.7, 0.8], [0.7, 0.8]].forEach(function (p, k) {
+      box(1.2, 0.14, 1.0, M.wood, p[0], 0.07, p[1], g);                                  // pallet
+      if (k === 4) { for (let i = 0; i < 12; i++) { const sh = shellProp(); sh.position.set(p[0] - 0.4 + (i % 4) * 0.26, 0.14, p[1] - 0.3 + Math.floor(i / 4) * 0.3); g.add(sh); } return; }
+      const layers = 2 + Math.floor(r() * 3);
+      for (let y = 0; y < layers; y++) for (let i = 0; i < 3; i++) {
+        const c = box(1.1, 0.26, 0.3, y % 2 ? E.crate2 : E.crate, p[0], 0.27 + y * 0.27, p[1] - 0.32 + i * 0.32, g);
+        c.rotation.y = (r() - 0.5) * 0.04;
+      }
+    });
+    for (let i = 0; i < 6; i++) cyl(0.17, 0.17, 0.75, E.canister, 2.4 + (i % 3) * 0.38, 0.38, -0.4 + Math.floor(i / 3) * 0.4, g, 'y', 12);   // propellant containers
     return g;
   }
 
@@ -292,26 +425,41 @@
   ];
   function buildSite() {
     const g = new T.Group(), objects = [];
-    const dirt = mesh(new T.CircleGeometry(46, 40), new T.MeshStandardMaterial({ color: 0x6b5f45, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 }), 6, 0.1, 6, g);
-    dirt.rotation.x = -Math.PI / 2; dirt.receiveShadow = true;
     SITE.forEach(function (d) {
-      const o = d.kind === 'gun' ? towedGun() : d.kind === 'tent' ? tent() : d.kind === 'crates' ? crates() : truck(d.kind);
+      const o = d.kind === 'gun' ? towedGun() : d.kind === 'tent' ? commandPost() : d.kind === 'crates' ? ammoStack() : truck(d.kind);
       o.position.set(d.x, 0, d.z); o.rotation.y = d.rot;
       g.add(o);
+      if (d.kind === 'gun') { const e = emplacement(); e.position.set(d.x, 0, d.z); e.rotation.y = d.rot; g.add(e); }
       objects.push({ name: d.name, kind: d.kind, x: d.x, z: d.z, area: d.area, hard: d.hard, fragKill: d.fragKill, group: o, rot: d.rot });
     });
-    [[-9, -12], [-6, 9], [-12, 30]].forEach(function (p) {
-      const s = sandbags(5.2, Math.PI * 0.55, Math.PI * 1.45); s.position.set(p[0], 0, p[1]); g.add(s);
-    });
-    const pole = cyl(0.04, 0.04, 5, M.dark, 0, 2.5, 0, g, 'y', 6);
-    const flag = box(1.4, 0.8, 0.03, M.red, 0.72, 4.5, 0, g);
+    const pole = cyl(0.04, 0.04, 4, M.dark, 0, 2, 0, g, 'y', 6);              // aim point marker
+    const flag = box(1.1, 0.65, 0.03, M.red, 0.57, 3.6, 0, g);
     shadows(g); pole.castShadow = false; flag.castShadow = false;
     return { group: g, objects: objects };
   }
+  // A wreck burns out: tyres, tarps, nets and glass go, paint chars, and the hulk slumps.
   function wreck(obj) {
-    obj.group.traverse(function (o) { if (o.isMesh) o.material = M.burnt; });
-    obj.group.rotation.z = (obj.x % 2 ? 1 : -1) * 0.12;
-    obj.group.rotation.x = 0.06;
+    const r = rng(Math.round(obj.x * 7 + obj.z * 13));
+    obj.group.traverse(function (o) {
+      const p = o.userData.part;
+      if (p === 'tire' || p === 'tarp' || p === 'glass' || p === 'net' || p === 'wire') { o.visible = false; return; }
+      if (o.isMesh) o.material = r() < 0.7 ? E.burnt : r() < 0.6 ? E.burnt2 : E.rust;
+      if (p === 'cradle') o.rotation.z = -0.06;
+      if (p === 'antenna') { o.rotation.z = 1.1; o.position.y -= 0.5; }
+      if (p === 'cloth') { o.scale.y = 0.22; }
+    });
+    const side = obj.x % 2 ? 1 : -1;
+    obj.group.position.y = obj.kind === 'gun' || obj.kind === 'crates' || obj.kind === 'tent' ? 0 : -0.3;
+    obj.group.rotation.z = side * (obj.kind === 'gun' ? 0.28 : 0.07);
+    obj.group.rotation.x = obj.kind === 'gun' ? 0.12 : 0.05;
+    if (obj.kind === 'crates') obj.group.scale.y = 0.45;
+  }
+  // Damaged but not destroyed: scorched paint.
+  function damage(obj) {
+    obj.group.traverse(function (o) {
+      if (!o.isMesh || o.userData.scorched || o.userData.part === 'glass') return;
+      o.material = o.material.clone(); o.material.color.multiplyScalar(0.55); o.userData.scorched = true;
+    });
   }
   function restore(site) {
     // rebuild is simpler than tracking original materials
@@ -323,24 +471,5 @@
     return fresh;
   }
 
-  /* ---------- trees ---------- */
-  function forest(n, cx, cz, rMin, rMax, seed) {
-    const r = rng(seed), g = new T.Group();
-    const cone = new T.ConeGeometry(1, 1, 7); cone.translate(0, 0.5, 0);
-    const trunk = new T.CylinderGeometry(0.5, 0.5, 1, 6); trunk.translate(0, 0.5, 0);
-    const a = new T.InstancedMesh(cone, M.leaf, n), b = new T.InstancedMesh(cone, M.leaf2, n), c = new T.InstancedMesh(trunk, M.trunk, n);
-    const d = new T.Object3D();
-    for (let i = 0; i < n; i++) {
-      const ang = r() * Math.PI * 2, rad = Math.sqrt(rMin * rMin + r() * (rMax * rMax - rMin * rMin));
-      const x = cx + Math.cos(ang) * rad, z = cz + Math.sin(ang) * rad, h = 9 + r() * 12, w = 1.8 + r() * 1.6;
-      d.rotation.set(0, r() * 6, 0);
-      d.position.set(x, h * 0.2, z); d.scale.set(w, h * 0.55, w); d.updateMatrix(); a.setMatrixAt(i, d.matrix);
-      d.position.set(x, h * 0.52, z); d.scale.set(w * 0.72, h * 0.48, w * 0.72); d.updateMatrix(); b.setMatrixAt(i, d.matrix);
-      d.position.set(x, 0, z); d.scale.set(0.38, h * 0.3, 0.38); d.updateMatrix(); c.setMatrixAt(i, d.matrix);
-    }
-    [a, b, c].forEach(function (m) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; g.add(m); });
-    return g;
-  }
-
-  window.Models = { M: M, buildArcher: buildArcher, buildShell: buildShell, buildSite: buildSite, wreck: wreck, restore: restore, forest: forest, rng: rng, TRUNNION_H: TRUNNION_H, BARREL_FWD: BARREL_FWD };
+  window.Models = { M: M, buildArcher: buildArcher, buildShell: buildShell, buildSite: buildSite, wreck: wreck, damage: damage, restore: restore, rng: rng, TRUNNION_H: TRUNNION_H, BARREL_FWD: BARREL_FWD };
 })();

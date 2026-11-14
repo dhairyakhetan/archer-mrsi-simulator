@@ -26,7 +26,7 @@
   const S = {
     t: TSTART, playing: false, started: false, speed: 'smart', factor: 1, res: null, opt: null, fx: null,
     viewMode: 'auto', view: 'gun', ev: [], sounds: [], shake: 0, follow: 0, targets: [], siteDirty: false,
-    banner: false, wx: 0, wz: 0, orbit: false
+    banner: false, wx: 0, wz: 0, orbit: false, sel: 0, caption: ''
   };
 
   /* ================= inputs ================= */
@@ -71,7 +71,7 @@
   }
 
   /* ================= 3-D scene ================= */
-  let renderer = null, scene, camera, sun, sky, archer, site, forestT, puffTex, glowTex, labelGun, labelTgt;
+  let renderer = null, scene, camera, sun, land, archer, site, puffTex, glowTex, labelGun, labelTgt;
   const lights = []; let lightNext = 0;
   const puffs = []; let puffNext = 0;
   let debris = [], flashes = [], rings = [], decals = [], fires = [], shellObjs = [];
@@ -81,8 +81,10 @@
     gun: { az: 62, el: 7, dist: 28, min: 8, max: 260, fov: 40 },
     shell: { az: 150, el: 10, dist: 4.6, min: 2, max: 600, fov: 55 },
     arc: { az: 82, el: 7, dist: 1, min: 0.35, max: 3, fov: 40 },
-    target: { az: 75, el: 6, dist: 92, min: 25, max: 1200, fov: 40 }
+    target: { az: 75, el: 8, dist: 80, min: 25, max: 1200, fov: 40 }
   };
+  const V0 = JSON.parse(JSON.stringify(V));            // defaults, for "reset view"
+  const CAM = { view: '', key: '', az: 0, el: 0, dist: 0 };   // what the camera shows, eased toward V
 
   function canvasTex(size, draw) {
     const c = document.createElement('canvas'); c.width = c.height = size;
@@ -112,52 +114,13 @@
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
     scene = new T.Scene();
-    const HORIZON = 0xbfd2e2;
-    scene.fog = new T.Fog(HORIZON, 1500, 95000);
     camera = new T.PerspectiveCamera(40, 16 / 9, 0.25, 700000);
+    land = window.Scenery.build(scene);
 
-    // sky dome with a vertical gradient
-    const sg = new T.SphereGeometry(450000, 24, 16), cols = [];
-    const top = new T.Color(0x3f77b3), hor = new T.Color(HORIZON), c = new T.Color(), p = sg.attributes.position;
-    for (let i = 0; i < p.count; i++) { c.copy(hor).lerp(top, Math.pow(clamp(p.getY(i) / 450000, 0, 1), 0.55)); cols.push(c.r, c.g, c.b); }
-    sg.setAttribute('color', new T.Float32BufferAttribute(cols, 3));
-    sky = new T.Mesh(sg, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide, fog: false, depthWrite: false }));
-    scene.add(sky);
-
-    // ground and field patches
-    const grass = canvasTex(512, function (g, n) {
-      g.fillStyle = '#5b7040'; g.fillRect(0, 0, n, n);
-      for (let i = 0; i < 26; i++) {                 // soft large blotches, wrapped so the tile repeats cleanly
-        const x = Math.random() * n, y = Math.random() * n, rr = rnd(40, 110), dark = Math.random() < 0.5;
-        for (let ox = -n; ox <= n; ox += n) for (let oy = -n; oy <= n; oy += n) {
-          const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rr);
-          gr.addColorStop(0, dark ? 'rgba(48,68,34,0.3)' : 'rgba(126,142,74,0.26)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-          g.fillStyle = gr; g.fillRect(x + ox - rr, y + oy - rr, rr * 2, rr * 2);
-        }
-      }
-      for (let i = 0; i < 9000; i++) {
-        const v = Math.random();
-        g.fillStyle = v < 0.5 ? 'rgba(38,56,27,0.3)' : v < 0.85 ? 'rgba(128,146,76,0.26)' : 'rgba(134,114,72,0.26)';
-        g.fillRect(Math.random() * n, Math.random() * n, 1 + Math.random() * 1.5, 1 + Math.random() * 2.5);
-      }
-    });
-    grass.wrapS = grass.wrapT = T.RepeatWrapping; grass.repeat.set(33000, 33000);   // one tile is about 18 m
-    grass.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    const ground = new T.Mesh(new T.PlaneGeometry(600000, 600000), new T.MeshStandardMaterial({ map: grass, roughness: 1 }));
-    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-    const r = MD.rng(42), pal = [0x5f7a3a, 0x6d8442, 0x7b8b4b, 0x8a8452, 0x4f6b35, 0x3c582d, 0x9a9160];
-    for (let i = 0; i < 190; i++) {
-      const w = 250 + r() * 1300, d = 250 + r() * 1300, x = -5000 + r() * 42000, z = -12000 + r() * 24000, col = pal[(r() * pal.length) | 0], rot = r() * 0.6;
-      if (Math.hypot(x, z) < 700) continue;
-      const m = new T.Mesh(new T.PlaneGeometry(w, d), new T.MeshLambertMaterial({ color: col, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 - (i % 5) }));
-      m.rotation.x = -Math.PI / 2; m.rotation.z = rot; m.position.set(x, 0.03 + (i % 7) * 0.004, z); m.receiveShadow = true;
-      scene.add(m);
-    }
-
-    scene.add(new T.HemisphereLight(0xdcebf7, 0x59603c, 0.74));
-    sun = new T.DirectionalLight(0xfff1d6, 0.95);
+    scene.add(new T.HemisphereLight(0xd6e2ea, 0x4a4f36, 0.62));
+    sun = new T.DirectionalLight(0xffeccc, 1.05);
     sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006;
-    const sc = sun.shadow.camera; sc.left = -48; sc.right = 48; sc.top = 48; sc.bottom = -48; sc.near = 10; sc.far = 700;
+    const sc = sun.shadow.camera; sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 900;
     scene.add(sun); scene.add(sun.target);
     for (let i = 0; i < 3; i++) {
       const l = new T.PointLight(0xffc27a, 0, 500, 2); scene.add(l);
@@ -165,8 +128,6 @@
     }
 
     archer = MD.buildArcher(); scene.add(archer.group);
-    scene.add(MD.forest(170, 0, 0, 48, 560, 7));
-    forestT = MD.forest(140, 0, 0, 230, 700, 11); scene.add(forestT);
     site = MD.buildSite(); scene.add(site.group);
 
     puffTex = canvasTex(128, function (g, n) {
@@ -200,7 +161,17 @@
   }
 
   /* ---------- per-mission objects ---------- */
+  function buildChips() {
+    const r = S.res, el = $('roundPick');
+    if (!r || !r.ok || !renderer) { el.innerHTML = ''; el.hidden = true; return; }
+    el.hidden = false;
+    el.innerHTML = '<span class="lbl">Follow</span>' + r.shells.map(function (s, i) {
+      return '<button type="button" data-i="' + i + '" aria-label="Follow round ' + (i + 1) + '"><i style="background:' + COLORS[i % 6] + '"></i>' + (i + 1) + '</button>';
+    }).join('');
+    S.sel = Math.min(S.sel, r.shells.length - 1); updateHud.sig = '';
+  }
   function buildMission() {
+    buildChips();
     if (!renderer) return;
     shellObjs.forEach(function (o) {
       scene.remove(o.trail, o.planLine, o.model.group, o.glow);
@@ -209,7 +180,7 @@
     shellObjs = [];
     const r = S.res;
     if (!r.ok) return;
-    site.group.position.set(r.R, 0, 0); forestT.position.set(r.R, 0, 0);
+    site.group.position.set(r.R, 0, 0); land.setTarget(r.R);
     labelTgt.position.set(r.R, Math.max(60, r.apex * 0.07), 0); labelGun.position.set(0, Math.max(60, r.apex * 0.07), 0);
     r.shells.forEach(function (s, i) {
       const n = s.n, pos = new Float32Array(n * 3), L = MD.BARREL_FWD, ct = Math.cos(s.th);
@@ -361,7 +332,9 @@
       const st = (tg.dp >= tg.o.hard * 1000 || tg.hits >= tg.o.fragKill) ? 'destroyed' : (tg.hits >= 1 || tg.dp >= 20e3) ? 'damaged' : 'intact';
       if (st === 'destroyed' && tg.state !== 'destroyed' && renderer) {
         MD.wreck(tg.o); S.siteDirty = true;
-        if (tg.o.kind !== 'tent' && tg.o.kind !== 'gun') fires.push({ x: r.R + tg.o.x, z: tg.o.z, acc: 0 });
+        if (tg.o.kind !== 'gun') fires.push({ x: r.R + tg.o.x, z: tg.o.z, acc: 0, big: tg.o.kind === 'fuel' || tg.o.kind === 'crates' });
+      } else if (st === 'damaged' && tg.state === 'intact' && renderer) {
+        MD.damage(tg.o); S.siteDirty = true;
       }
       tg.state = st;
     });
@@ -437,7 +410,7 @@
 
   /* ================= mission clock and events ================= */
   function resetMission(play) {
-    S.t = TSTART; S.playing = !!play && !!(S.res && S.res.ok); S.banner = false; S.sounds = []; S.shake = 0; S.follow = 0;
+    S.t = TSTART; S.playing = !!play && !!(S.res && S.res.ok); S.banner = false; S.sounds = []; S.shake = 0;
     $('banner').hidden = true; $('play').textContent = S.playing ? 'Pause' : 'Play';
     S.ev = S.res && S.res.ok ? S.res.shells.map(function () { return { fired: false, hit: false, load: false }; }) : [];
     clearEffects();
@@ -463,13 +436,17 @@
     }
   }
   function processSounds() {
+    const due = S.sounds.filter(function (e) {
+      const d = renderer ? camera.position.distanceTo(v1.set(e.x, e.y, e.z)) : 60;
+      return e.type === 'explosion' && S.t - e.t0 - d / SOUND_C >= 0;
+    }).length;
     for (let i = S.sounds.length - 1; i >= 0; i--) {
       const e = S.sounds[i], d = renderer ? camera.position.distanceTo(v1.set(e.x, e.y, e.z)) : 60, late = S.t - e.t0 - d / SOUND_C;
       if (late < 0) continue;                        // the sound has not reached the camera yet
       S.sounds.splice(i, 1);
       if (late > 3) continue;
       if (e.type === 'gun') { SND.gun(d); S.shake = Math.max(S.shake, clamp(5 / d, 0, 0.22)); }
-      else if (e.type === 'explosion') { SND.explosion(d); S.shake = Math.max(S.shake, clamp(26 / d, 0, 0.5)); }
+      else if (e.type === 'explosion') { SND.explosion(d, due); S.shake = Math.max(S.shake, clamp(26 / d, 0, 0.5)); }
       else SND.loader(d);
     }
   }
@@ -479,16 +456,54 @@
     const r = S.res;
     let d = distTo(t, r.firstImpact - 5, r.lastImpact + 9);
     r.shells.forEach(function (s) { d = Math.min(d, distTo(t, s.fireAt - 1.3, s.fireAt + 2.2)); });
-    return 1 + 7 * ease(d / 2.5);
+    const f = 1 + 7 * ease(d / 2.5);
+    if (S.viewMode === 'auto' && guidedView() === 'arc') return Math.min(f, 2.2);
+    return f;
   }
 
   /* ================= per-frame 3-D update ================= */
-  function pickView() {
-    if (S.viewMode !== 'auto') return S.viewMode;
-    const r = S.res;
-    if (S.t < r.lastFire + 2.2) return 'gun';
-    if (S.t > r.firstImpact - 6) return 'target';
+  // Guided: for a first viewing. The gun while it fires, then the arcs from the side, then a ride on
+  // round 1, then the target before the impacts. Normal fire cuts to the target as soon as rounds land.
+  function guidedView() {
+    const r = S.res, t = S.t, a = r.lastFire + 2.5, tgt = r.firstImpact - 7;
+    if (t >= tgt) return 'target';
+    if (t < a) return 'gun';
+    if (t < a + 9) return 'arc';
     return 'shell';
+  }
+  function pickView() { return S.viewMode === 'auto' ? guidedView() : S.viewMode; }
+  function guidedCaption(view) {
+    const r = S.res, t = S.t, sh = r.shells, n = sh.length, mrsi = S.opt.mode === 'mrsi', OF = B.OFFICIAL;
+    if (t < 0) return mrsi && n > 1 ? 'The fire-control computer has found ' + n + ' firing solutions. Round 1 goes up steepest and flies longest' : 'Normal fire: every round leaves with the same charge at the same angle';
+    if (view === 'gun') {
+      let k = 0;
+      sh.forEach(function (s, i) { if (t >= s.fireAt) k = i; });
+      if (k === 0 && n > 1 && t < sh[1].fireAt - 1.5) return 'Round 1 is away with ' + sh[0].T.toFixed(0) + ' s to fly, and the loader is already ramming round 2';
+      if (!mrsi) return 'Same arc every time, so each round lands ' + S.opt.cycle.toFixed(1) + ' s after the one before';
+      if (k < n - 1) return 'Each later round flies a flatter, faster arc, so it can leave later and still arrive with the others';
+      return 'All ' + n + ' rounds are in the air' + (r.firstImpact - r.lastFire >= OF.outOfAction ? ', and the Archer can drive off before the first one lands' : '');
+    }
+    if (view === 'arc') return 'From the side: ' + n + ' arcs of different heights, one end point';
+    if (view === 'shell') return 'Riding with round 1, the first fired and the highest, ' + num(sh[0].cur ? sh[0].cur.y : 0) + ' m up';
+    if (t < r.firstImpact) return mrsi && n > 1 ? 'No warning for the battery: all ' + n + ' rounds arrive within ' + r.spreadT.toFixed(2) + ' s' : 'Watch the target: the first round is about to land';
+    return '';
+  }
+  function setCaption(txt) {
+    if (txt === S.caption) return;
+    S.caption = txt;
+    const c = $('caption');
+    c.classList.remove('on');
+    clearTimeout(setCaption.t);
+    setCaption.t = setTimeout(function () { c.textContent = txt; c.classList.toggle('on', !!txt); }, txt && c.textContent ? 180 : 0);
+  }
+  function setViewMode(m) {
+    S.viewMode = m;
+    document.querySelectorAll('.views button').forEach(function (q) { q.classList.toggle('on', q.dataset.view === m); });
+    if (m !== 'auto') setCaption('');
+  }
+  function follow(i) {
+    if (!S.res || !S.res.ok || i < 0 || i >= S.res.shells.length) return;
+    S.sel = i; setViewMode('shell');
   }
   function update3D(dtSim, dtReal) {
     const r = S.res, t = S.t;
@@ -504,7 +519,7 @@
     archer.body.rotation.z = -0.011 * rock; archer.body.position.y = -0.03 * Math.abs(rock);
 
     // shells
-    let follow = -1, nAir = 0;
+    let nAir = 0;
     r.shells.forEach(function (s, i) {
       const o = shellObjs[i], tau = t - s.fireAt, air = tau >= 0 && t < s.impactAt;
       o.planLine.visible = $('paths').checked;
@@ -514,7 +529,6 @@
       o.geo.setDrawRange(0, Math.min(s.n, Math.floor(kf) + 1 + (air ? 0 : 1)));
       if (!air) return;
       nAir++;
-      if (follow < 0 || i === S.follow % r.shells.length) follow = i;
       s.cur = { x: v1.x, y: v1.y, z: v1.z, kf: kf };
       const k = Math.min(Math.floor(kf), s.n - 2), a = k * 3;
       v2.set(s.pos[a + 3] - s.pos[a], s.pos[a + 4] - s.pos[a + 1], s.pos[a + 5] - s.pos[a + 2]).normalize();
@@ -523,36 +537,46 @@
       o.model.spin.rotation.x += s.v0 / (B.GUN.twistCalibres * B.GUN.calibre) * 6.2832 * dtSim;   // true spin rate
       o.glow.position.copy(v1);
     });
-    S.followIdx = follow; S.nAir = nAir;
+    S.nAir = nAir;
 
     updateEffects(dtSim);
 
     // camera
-    let view = pickView();
-    if (view === 'shell' && follow < 0) view = t < r.firstImpact ? 'gun' : 'target';
+    const view = pickView(), sel = S.viewMode === 'auto' ? 0 : Math.min(S.sel, r.shells.length - 1);
     if (view !== S.view) {
       S.view = view;
       document.querySelectorAll('.views button').forEach(function (b) { b.classList.toggle('live', b.dataset.view === view); });
     }
     const v = V[view];
-    let dist = v.dist;
-    if (view === 'gun') focus.set(2.2, 4.6, 0);
-    else if (view === 'target') focus.set(r.R + 6, 9, 6);
+    let dist = v.dist, el = v.el, az = v.az, mode = '';
+    if (view === 'gun') { focus.set(2.2, 4.6, 0); if (S.viewMode === 'auto') az += 10 * Math.sin((t - TSTART) / 14); }
+    else if (view === 'target') focus.set(r.R + 6, 6, 6);
     else if (view === 'arc') {
       focus.set(r.R / 2, r.apex * 0.42, 0);
       dist = v.dist * 1.06 * Math.max(0.6 * r.R / Math.tan(B.rad(v.fov) / 2 * camera.aspect), 0.66 * r.apex / Math.tan(B.rad(v.fov) / 2));
-    } else { const c = r.shells[follow].cur; focus.set(c.x, c.y, c.z); }
-    const az = B.rad(v.az), el = B.rad(v.el);
-    camera.position.set(focus.x + dist * Math.cos(el) * Math.cos(az), Math.max(0.6, focus.y + dist * Math.sin(el)), focus.z + dist * Math.cos(el) * Math.sin(az));
+    } else {                                         // shell: waiting at the muzzle, in flight, or where it landed
+      const s = r.shells[sel];
+      if (t < s.fireAt) { mode = 'wait'; focus.set(s.muzzle[0], s.muzzle[1], s.muzzle[2]); dist = Math.max(dist, 9); }
+      else if (t < s.impactAt) { mode = 'air'; focus.set(s.cur.x, s.cur.y, s.cur.z); }
+      else { mode = 'down'; focus.set(s.impactX, 2, s.impactZ); dist = Math.max(dist * 8, 45); el = Math.max(el, 12); }
+    }
+    S.followIdx = view === 'shell' ? sel : -1; S.followMode = mode;
+    const key = view + ':' + (view === 'shell' ? sel : '');
+    const k = 1 - Math.exp(-12 * dtReal), kd = 1 - Math.exp(-(CAM.key === key ? 3 : 12) * dtReal);
+    if (CAM.key !== key) { CAM.key = key; CAM.az = az; CAM.el = el; CAM.dist = dist; }   // a cut, not a sweep across kilometres
+    CAM.az += (az - CAM.az) * k; CAM.el += (el - CAM.el) * k; CAM.dist += (dist - CAM.dist) * kd;
+    const ra = B.rad(CAM.az), re = B.rad(CAM.el);
+    camera.position.set(focus.x + CAM.dist * Math.cos(re) * Math.cos(ra), Math.max(0.6, focus.y + CAM.dist * Math.sin(re)), focus.z + CAM.dist * Math.cos(re) * Math.sin(ra));
     if (camera.fov !== v.fov) { camera.fov = v.fov; camera.updateProjectionMatrix(); }
     camera.lookAt(focus);
     if (S.shake > 0.002) {
       camera.position.x += rnd(-1, 1) * S.shake; camera.position.y += rnd(-1, 1) * S.shake; camera.position.z += rnd(-1, 1) * S.shake;
       S.shake *= Math.exp(-5 * dtReal);
     }
-    sky.position.copy(camera.position);
-    const sf = view === 'target' ? r.R : 0;
-    sun.position.set(sf - 140, 230, 150); sun.target.position.set(sf, 0, 0); sun.target.updateMatrixWorld();
+    setCaption(S.viewMode === 'auto' && S.started ? guidedCaption(view) : '');
+    land.update(camera);
+    const sf = view === 'target' ? r.R + 9 : 0;
+    sun.target.position.set(sf, 0, view === 'target' ? 9 : 0); sun.position.copy(sun.target.position).addScaledVector(window.Scenery.SUN, 400); sun.target.updateMatrixWorld();
 
     // markers that only make sense from far away
     const far = view === 'arc';
@@ -564,10 +588,23 @@
       o.glow.visible = d > 60; o.glow.scale.set(sz, sz, 1);
     });
 
+    // the rush of shells coming down, when the camera is near the target
+    if (S.playing) {
+      let lastInc = -9;
+      r.shells.forEach(function (s, i) {
+        const e = S.ev[i], left = s.impactAt - t;
+        if (e.inc || left <= 0 || left > 2.4) return;
+        e.inc = true;
+        if (s.impactAt - lastInc < 0.4) return;
+        lastInc = s.impactAt;
+        SND.incoming(camera.position.distanceTo(v1.set(s.impactX, 0, s.impactZ)), left / Math.max(1, S.factor));
+      });
+    }
+
     // continuous sounds
     const dGun = camera.position.length();
     SND.setServo(pose.slew && S.playing && dGun < 200 ? 0.05 * Math.pow(12 / Math.max(dGun, 12), 0.75) : 0);
-    if (view === 'shell' && S.playing) { const sp = speedAt(r.shells[follow], r.shells[follow].cur.kf); SND.setWind(0.05 + 0.3 * clamp(sp / 900, 0, 1), 250 + sp * 1.4); }
+    if (view === 'shell' && mode === 'air' && S.playing) { const sp = speedAt(r.shells[sel], r.shells[sel].cur.kf); SND.setWind(0.05 + 0.3 * clamp(sp / 900, 0, 1), 250 + sp * 1.4); }
     else SND.setWind(S.started ? 0.018 : 0, 320);
 
     renderer.render(scene, camera);
@@ -594,12 +631,28 @@
       $('hudSub').textContent = air ? 'Impact in ' + (r.firstImpact - t).toFixed(1) + ' s' : n + ' rounds on target';
       $('loadbar').style.visibility = 'hidden';
     }
-    const names = { gun: 'gun', shell: 'shell', arc: 'arc', target: 'target' };
-    $('hudSpeed').textContent = '×' + S.factor.toFixed(1) + (S.viewMode === 'auto' ? ' · auto camera: ' + names[S.view] : '');
-    if (S.view === 'shell' && S.followIdx >= 0 && sh[S.followIdx].cur) {
-      const s = sh[S.followIdx], c = s.cur, sp = speedAt(s, c.kf), air = B.airAt(Math.max(0, c.y));
-      $('telemetry').textContent = 'Round  ' + (S.followIdx + 1) + '\nHeight ' + num(c.y) + ' m\nSpeed  ' + num(sp) + ' m/s  Mach ' + (sp / air.sound).toFixed(2) + '\nTo go  ' + ((r.R - c.x) / 1000).toFixed(1) + ' km';
+    $('hudSpeed').textContent = '×' + S.factor.toFixed(1) + (S.viewMode === 'auto' ? ' · guided: ' + S.view + ' view' : '');
+    const fi = S.followIdx, s = fi >= 0 ? sh[fi] : null;
+    if (s && S.followMode === 'air' && s.cur) {
+      const c = s.cur, sp = speedAt(s, c.kf), air = B.airAt(Math.max(0, c.y));
+      $('telemetry').textContent = 'Round  ' + (fi + 1) + '\nHeight ' + num(c.y) + ' m\nSpeed  ' + num(sp) + ' m/s  Mach ' + (sp / air.sound).toFixed(2) + '\nTo go  ' + ((r.R - c.x) / 1000).toFixed(1) + ' km';
+    } else if (s && S.followMode === 'wait') {
+      $('telemetry').textContent = 'Round  ' + (fi + 1) + '\nFires in ' + (s.fireAt - t).toFixed(1) + ' s\nCharge ' + zoneLabel(s.zone) + ', ' + s.thDeg.toFixed(1) + '°';
+    } else if (s && S.followMode === 'down') {
+      $('telemetry').textContent = 'Round  ' + (fi + 1) + '\nLanded at T+ ' + s.impactAt.toFixed(1) + ' s\nAt ' + s.vImp.toFixed(0) + ' m/s, ' + s.angImpDeg.toFixed(0) + '° steep';
     } else $('telemetry').textContent = '';
+    let sig = S.view === 'shell' ? 'f' + fi : '';
+    sh.forEach(function (q) { sig += t < q.fireAt ? 'w' : t < q.impactAt ? 'a' : 'd'; });
+    if (sig !== updateHud.sig) {
+      updateHud.sig = sig;
+      document.querySelectorAll('#roundPick button').forEach(function (b, i) {
+        const q = sh[i];
+        b.classList.toggle('wait', t < q.fireAt); b.classList.toggle('done', t >= q.impactAt);
+        b.classList.toggle('on', S.view === 'shell' && fi === i);
+        b.title = 'Follow round ' + (i + 1) + (t < q.fireAt ? ' (not fired yet)' : t < q.impactAt ? ' (in flight)' : ' (landed)');
+      });
+      document.querySelectorAll('#tbl tbody tr').forEach(function (tr, i) { tr.classList.toggle('sel', S.view === 'shell' && fi === i); });
+    }
   }
 
   /* ================= 2-D charts ================= */
@@ -838,6 +891,7 @@
 
   // Test hook: advance the simulation by `seconds` in fixed steps, independent of the frame rate.
   window.archerSim = {
+    views: V,
     advance: function (seconds, step) {
       const r = S.res; if (!r || !r.ok) return null;
       step = step || 1 / 30;
@@ -875,31 +929,79 @@
   $('restart').addEventListener('click', function () { if (!S.started) begin(false); resetMission(true); });
   document.querySelectorAll('.views button').forEach(function (b) {
     b.addEventListener('click', function () {
-      if (b.dataset.view === 'shell' && S.viewMode === 'shell') S.follow++;
-      S.viewMode = b.dataset.view;
-      document.querySelectorAll('.views button').forEach(function (q) { q.classList.toggle('on', q === b); });
+      if (b.dataset.view === 'shell' && S.viewMode === 'shell' && S.res && S.res.ok) S.sel = (S.sel + 1) % S.res.shells.length;
+      setViewMode(b.dataset.view);
     });
   });
-  (function orbit() {
-    const cv = $('view');
-    let drag = false, px = 0, py = 0;
-    cv.addEventListener('pointerdown', function (e) { drag = true; S.orbit = true; px = e.clientX; py = e.clientY; cv.setPointerCapture(e.pointerId); });
-    cv.addEventListener('pointermove', function (e) {
-      if (!drag) return;
-      const v = V[S.view];
-      v.az -= (e.clientX - px) * 0.35; v.el = clamp(v.el + (e.clientY - py) * 0.25, 0.5, 88);
-      px = e.clientX; py = e.clientY;
+  $('roundPick').addEventListener('click', function (e) { const b = e.target.closest('button'); if (b) follow(+b.dataset.i); });
+  document.querySelector('#tbl tbody').addEventListener('click', function (e) {
+    const tr = e.target.closest('tr');
+    if (!tr) return;
+    follow(Array.prototype.indexOf.call(tr.parentNode.children, tr));
+    if (!S.started) begin(false);
+    $('sim').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  function resetView() { const v = V[S.view], d = V0[S.view]; v.az = d.az; v.el = d.el; v.dist = d.dist; }
+  function toggleFullscreen() {
+    const el = $('viewport'), fs = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fs) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else if (el.requestFullscreen) el.requestFullscreen(); else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  }
+  $('resetView').addEventListener('click', resetView);
+  $('fullscreen').addEventListener('click', toggleFullscreen);
+
+  // Orbit with one pointer, zoom with the wheel or two fingers. Dragging in Guided hands the camera to you.
+  (function controls() {
+    const cv = $('view'), pts = new Map();
+    let moved = 0, pinch = 0;
+    const take = function () { if (S.viewMode === 'auto') setViewMode(S.view); };
+    cv.addEventListener('pointerdown', function (e) {
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); cv.setPointerCapture(e.pointerId);
+      S.orbit = true; moved = 0;
+      if (pts.size === 2) { const a = Array.from(pts.values()); pinch = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); }
     });
-    const up = function () { drag = false; };
-    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-    cv.addEventListener('pointerleave', function () { if (!drag) S.orbit = false; });
-    cv.addEventListener('wheel', function (e) {
-      if (!S.orbit) return;                          // only zoom after the user has grabbed the view
-      e.preventDefault();
+    cv.addEventListener('pointermove', function (e) {
+      const p = pts.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      p.x = e.clientX; p.y = e.clientY;
+      if (pts.size === 2) {
+        const a = Array.from(pts.values()), d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+        if (pinch > 0 && d > 0) { take(); const v = V[S.view]; v.dist = clamp(v.dist * pinch / d, v.min, v.max); }
+        pinch = d; return;
+      }
+      moved += Math.abs(dx) + Math.abs(dy);
+      if (moved < 4) return;
+      take();
       const v = V[S.view];
-      v.dist = clamp(v.dist * Math.exp(e.deltaY * 0.0012), v.min, v.max);
+      v.az -= dx * 0.3; v.el = clamp(v.el + dy * 0.22, 0.5, 88);
+    });
+    const up = function (e) { pts.delete(e.pointerId); if (pts.size < 2) pinch = 0; };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('pointerleave', function () { if (!pts.size) S.orbit = false; });
+    cv.addEventListener('dblclick', resetView);
+    cv.addEventListener('wheel', function (e) {
+      // zoom once the view has been grabbed, on a trackpad pinch, or in full screen; otherwise let the page scroll
+      if (!S.orbit && !e.ctrlKey && !document.fullscreenElement) return;
+      e.preventDefault(); take();
+      const v = V[S.view];
+      v.dist = clamp(v.dist * Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0012)), v.min, v.max);
     }, { passive: false });
   })();
+  $('viewport').addEventListener('keydown', function (e) {
+    if (e.key === ' ' && e.target !== $('viewport')) return;   // a focused button handles its own Space
+    const v = V[S.view];
+    if (e.key >= '1' && e.key <= '9') { follow(+e.key - 1); if (!S.started) begin(false); }
+    else if (e.key === ' ') { $('play').click(); }
+    else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+    else if (e.key === 'r' || e.key === 'R') resetView();
+    else if (e.key === 'g' || e.key === 'G') setViewMode('auto');
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { setViewMode(S.view); v.az += e.key === 'ArrowLeft' ? 5 : -5; }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { setViewMode(S.view); v.el = clamp(v.el + (e.key === 'ArrowUp' ? 3 : -3), 0.5, 88); }
+    else if (e.key === '+' || e.key === '=' || e.key === '-') { setViewMode(S.view); v.dist = clamp(v.dist * (e.key === '-' ? 1.15 : 0.87), v.min, v.max); }
+    else return;
+    e.preventDefault();
+  });
   window.addEventListener('resize', function () { resize3D(); sizeCharts(); });
   if (window.ResizeObserver) {                       // also catches the page becoming visible after loading hidden
     const ro = new ResizeObserver(function () { resize3D(); sizeCharts(); });
@@ -913,11 +1015,12 @@
   if (Q.has('scatter')) $('scatter').checked = true;
   labels();
   $('rampKey').innerHTML = COLORS.map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('');
-  if (!has3D || !init3D()) { $('no3d').hidden = false; document.querySelector('.views').style.display = 'none'; }
+  if (!has3D || !init3D()) { $('no3d').hidden = false; document.querySelector('.vp-right').style.display = 'none'; }
   $('note').textContent = 'Calculating firing solutions…';
   setTimeout(function () {
     recompute();
-    if (Q.has('view') && V[Q.get('view')]) { S.viewMode = Q.get('view'); document.querySelectorAll('.views button').forEach(function (q) { q.classList.toggle('on', q.dataset.view === S.viewMode); }); }
+    if (Q.has('view') && V[Q.get('view')]) setViewMode(Q.get('view'));
+    if (Q.has('round')) S.sel = Math.max(0, (+Q.get('round') || 1) - 1);
     if (Q.has('t')) { begin(false); S.t = parseFloat(Q.get('t')) || 0; if (Q.has('pause')) { S.playing = false; $('play').textContent = 'Play'; } }
     requestAnimationFrame(frame);
   }, 30);

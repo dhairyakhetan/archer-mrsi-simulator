@@ -17,8 +17,10 @@ The site is static files with no build step. Import this repository in Vercel an
 | `index.html` | Page layout, official data tables, method and sources |
 | `style.css` | Styles |
 | `js/physics.js` | Interior ballistics, 3-D trajectory, fire-control solver, blast and fragment maths |
-| `js/models.js` | Procedural 3-D models: the Archer, the shell, the target battery, trees |
-| `js/audio.js` | Synthesised sound (gun, explosion, autoloader, wind) |
+| `js/scenery.js` | The landscape: boreal forest, bog, lakes, gravel roads, fells on the horizon, sky |
+| `js/models.js` | 3-D models built in code: the Archer, the shell, the target battery |
+| `js/audio.js` | Synthesised sound: gun, blasts, incoming shells, the autoloader's metal, wind |
+| `favicon.*`, `icon-*.png`, `og.jpg` | Icons and the link-preview image |
 | `js/app.js` | Scene, cameras, effects, sound timing, charts and data panels |
 
 `js/physics.js` has no browser dependencies and also runs in Node:
@@ -47,10 +49,17 @@ From BAE Systems' ARCHER brochures and product page, and BAE's 155 mm ammunition
 
 Assumed values (module mass, chamber volume, top-charge speed and pressure, scatter) are listed on the page under "How it is calculated".
 
+## Viewing controls
+
+- **Guided** (the default) picks the shots for a first viewing and captions each step. Dragging takes over the camera.
+- Drag to orbit, scroll or pinch to zoom, double-click to reset the view.
+- Keys, with the 3-D view focused: `1`–`6` follow a round, `Space` play or pause, arrows orbit, `+`/`-` zoom, `R` reset, `G` guided, `F` full screen.
+- Select a row in the fire-mission table to follow that round.
+
 ## URL options for testing
 
 - `?t=60` starts at 60 s into the mission, `&pause=1` holds it there
-- `&view=gun|shell|arc|target` picks the camera
+- `&view=gun|shell|arc|target` picks the camera, `&round=3` the round the shell camera follows
 - `&km=20`, `&rounds=4`, `&mode=normal`, `&scatter=1` set the mission
 - `window.archerSim.advance(seconds)` in the console steps the simulation at a fixed rate
 
